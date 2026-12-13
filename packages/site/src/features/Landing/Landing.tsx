@@ -619,13 +619,24 @@ export const Landing = () => {
 				gap={{ base: '4rem', sm: '2rem' }}
 				flexDirection={{ base: 'column-reverse', md: 'row' }}
 			>
-				<Link href="https://primebits.org">
-					<Image
-						src="https://primebits.org/badges/built-by.svg"
-						maxWidth="100px"
-						alt="Created by PrimeBits"
-					/>
-				</Link>
+				<VStack
+					align={'center'}
+					justifyContent={'center'}
+					marginInlineStart={'auto'}
+					flexWrap={'wrap'}
+					minWidth={'fit-content'}
+					width={{ base: '100%', md: 'auto' }}
+				>
+					<Link href="/privacy">Privacy Policy</Link>
+
+					<Link href="https://primebits.org">
+						<Image
+							src="https://primebits.org/badges/built-by.svg"
+							maxWidth="100px"
+							alt="Created by PrimeBits"
+						/>
+					</Link>
+				</VStack>
 
 				<HStack
 					align={'center'}
