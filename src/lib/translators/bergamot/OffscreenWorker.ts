@@ -62,10 +62,11 @@ export class OffscreenWorker implements Worker {
 	public postMessage(args: { id: number; name: string }) {
 		const { id, name } = args;
 		this.pending.set(id, {
-			timer: setTimeout(
-				() => this.fail(id, new Error('Offscreen worker timed out')),
-				30000,
-			),
+			timer: setTimeout(() => {
+				this.fail(id, new Error('Offscreen worker timed out'));
+				// A late load could replace the native model constructed by a retry.
+				if (name === 'loadTranslationModel') this.terminate();
+			}, 30000),
 			initializing: name === 'initialize',
 		});
 		if (this.terminated)

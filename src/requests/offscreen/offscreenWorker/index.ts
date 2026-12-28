@@ -69,6 +69,7 @@ const offscreenWorkerPostMessage = buildBackendRequest<
 			if (args.name === 'loadTranslationModel') {
 				const [direction, descriptor] = args.args;
 				const model = await readModel(direction, descriptor);
+				if (workers.get(workerId) !== worker) return false;
 				worker.postMessage({ ...args, args: [direction, model] }, [
 					model.model,
 					model.shortlist,

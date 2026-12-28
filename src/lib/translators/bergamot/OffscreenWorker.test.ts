@@ -5,6 +5,7 @@ import { BatchTranslator } from '../../../../thirdparty/bergamot/src/frontend/Ba
 import { TranslatorBacking } from '../../../../thirdparty/bergamot/src/frontend/TranslatorBacking';
 import { addFile, getFile } from '../../../requests/backend/bergamot/data';
 import { offscreenWorkerFactory } from '../../../requests/offscreen/offscreenWorker';
+import * as cache from '../../../requests/offscreen/offscreenWorker/cachedModel';
 import * as requests from '../../../requests/utils';
 
 import { OffscreenWorker } from './OffscreenWorker';
@@ -345,3 +346,63 @@ test('the next batch gets a new worker if the offscreen frame has restarted', as
 		await batch.delete();
 	}
 }, 2000);
+
+test('a timed-out model load discards the worker before a late cache read and retry', async () => {
+	const local = new Backing({ workerUrl: 'test' });
+	vi.spyOn(local, 'fetch').mockImplementation(async (name) =>
+		bytes(parts.indexOf(name)),
+	);
+	const batch = new BatchTranslator(local);
+	const request = { ...direction, text: 'test', html: false, priority: 0 };
+	const read = cache.readModel;
+	let release!: () => void;
+	const blocked = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const slowRead = vi
+		.spyOn(cache, 'readModel')
+		.mockImplementationOnce(async (...args) => {
+			const model = await read(...args);
+			await blocked;
+			return model;
+		});
+	const sendMessage = TestWorker.prototype.postMessage;
+	const post = vi
+		.spyOn(TestWorker.prototype, 'postMessage')
+		.mockImplementation(function (this: TestWorker, data) {
+			sendMessage.call(this, data);
+			if (data.name === 'hasTranslationModel') this.reply(data.id, false);
+			if (data.name === 'loadTranslationModel') this.reply(data.id);
+			if (data.name === 'translate')
+				this.reply(data.id, [{ target: { text: 'translated' } }]);
+		});
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	try {
+		const failure = expect(batch.translate(request)).rejects.toThrow(/timed out/i);
+		await vi.waitFor(() => expect(slowRead).toHaveBeenCalled());
+		const stale = worker;
+		const terminate = vi.spyOn(stale, 'terminate');
+		await vi.advanceTimersByTimeAsync(30000);
+		await failure;
+		expect(vi.getTimerCount()).toBe(0);
+		vi.useRealTimers();
+		await expect(batch.translate(request)).resolves.toMatchObject({
+			target: { text: 'translated' },
+		});
+		release();
+		await slowRead.mock.results[0].value;
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		const loads = (target: TestWorker) =>
+			target.received.filter(({ name }) => name === 'loadTranslationModel');
+		expect(loads(stale)).toHaveLength(0);
+		expect(terminate).toHaveBeenCalledTimes(1);
+		expect(worker).not.toBe(stale);
+		expect(loads(worker)).toHaveLength(1);
+	} finally {
+		vi.useRealTimers();
+		release();
+		post.mockRestore();
+		slowRead.mockRestore();
+		await batch.delete();
+	}
+}, 3000);
