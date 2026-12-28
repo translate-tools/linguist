@@ -1,6 +1,7 @@
 import { serialize, unserialize } from '../../../lib/serializer';
 import { buildBackendRequest } from '../../utils/requestBuilder';
 
+import { describeModel, readModel } from './cachedModel';
 import { sendEventToOffscreenWorker } from './offscreenWorkerEvent';
 
 type OffscreenWorkerContext = {
@@ -15,19 +16,19 @@ const offscreenWorkerCreate = buildBackendRequest<
 	factoryHandler:
 		({ workers }) =>
 		async ({ url }) => {
-			const workerId = String(new Date().getTime());
+			const workerId = crypto.randomUUID();
 			const worker = new Worker(url);
 
 			workers.set(workerId, worker);
 
 			(['message', 'error', 'messageerror'] as const).forEach((eventName) => {
 				worker.addEventListener(eventName, (event) => {
-					if (!('data' in event)) return;
-
 					sendEventToOffscreenWorker({
 						workerId,
 						name: eventName,
-						data: event.data,
+						data: 'data' in event ? event.data : null,
+					}).catch(() => {
+						// The sender may be gone. A live sender has a per-request timeout.
 					});
 				});
 			});
@@ -56,18 +57,28 @@ const offscreenWorkerTerminate = buildBackendRequest<
 
 const offscreenWorkerPostMessage = buildBackendRequest<
 	{ workerId: string; args: any },
-	void,
+	boolean | undefined,
 	OffscreenWorkerContext
 >('offscreenWorker.postMessage', {
 	factoryHandler:
 		({ workers }) =>
 		async ({ workerId, args }) => {
 			const worker = workers.get(workerId);
-			if (!worker) {
-				throw new Error(`Not found worker "${workerId}"`);
-			}
+			if (!worker) return false;
 
-			worker.postMessage(unserialize(args));
+			if (args.name === 'loadTranslationModel') {
+				const [direction, descriptor] = args.args;
+				const model = await readModel(direction, descriptor);
+				worker.postMessage({ ...args, args: [direction, model] }, [
+					model.model,
+					model.shortlist,
+					...model.vocabs,
+					...(model.qualityModel ? [model.qualityModel] : []),
+				]);
+			} else {
+				worker.postMessage(unserialize(args));
+			}
+			return true;
 		},
 });
 
@@ -76,7 +87,14 @@ export const offscreenWorkerApi = {
 	terminate: offscreenWorkerTerminate[1],
 	postMessage: ({ workerId, args }: { workerId: string; args: any }) => {
 		const postMessage = offscreenWorkerPostMessage[1];
-		postMessage({
+		if (args.name === 'loadTranslationModel') {
+			const [direction, buffers] = args.args;
+			return postMessage({
+				workerId,
+				args: { ...args, args: [direction, describeModel(buffers)] },
+			});
+		}
+		return postMessage({
 			workerId,
 			args: serialize(args),
 		});

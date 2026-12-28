@@ -247,6 +247,11 @@ export class BatchTranslator {
 				try {
 					await this.consumeBatch(batch, worker.controls.exports);
 				} catch (e) {
+					// Drop a disconnected proxy so the next batch can initialize a new worker.
+					const target = worker.controls.worker;
+					if ('terminated' in target && target.terminated === true) {
+						this.workers = this.workers.filter((entry) => entry !== worker);
+					}
 					batch?.requests.forEach(({ reject }) => reject(e as Error));
 				}
 			}

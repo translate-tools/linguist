@@ -124,8 +124,11 @@ export const addFile = async (entry: File) => {
 export type FileSearchParams = Partial<
 	Pick<FileEntry, 'type' | 'direction' | 'expectedSha256Hash'>
 >;
-export const getFile = async (searchParams: FileSearchParams) => {
-	let file: File | null = null;
+export const getFile = async (
+	searchParams: FileSearchParams,
+	{ skipEmpty = false } = {},
+) => {
+	let file: (File & { id: number }) | null = null;
 
 	const searchParamsEntry = Object.entries(searchParams);
 
@@ -153,6 +156,7 @@ export const getFile = async (searchParams: FileSearchParams) => {
 					chunks.push(chunkCursor.value);
 				}
 
+				if (chunks.length === 0 && skipEmpty) continue fileSearchLoop;
 				if (chunks.length === 0) throw new Error('No file chunks found');
 
 				// Get buffer
@@ -182,6 +186,7 @@ export const getFile = async (searchParams: FileSearchParams) => {
 				// Collect file
 				file = {
 					...fileData,
+					id: fileCursor.primaryKey,
 					buffer,
 				};
 
@@ -192,4 +197,16 @@ export const getFile = async (searchParams: FileSearchParams) => {
 	await transaction.done;
 
 	return file;
+};
+
+export const removeModelFile = async (id: number) => {
+	const db = await getDB();
+	const tx = db.transaction(['files', 'chunks'], 'readwrite');
+	const chunks = tx.objectStore('chunks');
+	const keys = await chunks.index('fileId').getAllKeys(id);
+	await Promise.all([
+		tx.objectStore('files').delete(id),
+		...keys.map((key) => chunks.delete(key)),
+	]);
+	await tx.done;
 };
