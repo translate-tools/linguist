@@ -38,9 +38,14 @@ Requires Chrome for Testing 149+ (Puppeteer 26.2+ bundles Chrome 160).
 e2e/
 ├── tests/
 │   ├── page-translator/          # extension popup + page translation flows
-│   │   └── bergamotError.e2e.ts
-│   └── select-translator/        # in-page text selection flows
-│       └── textSelectionPopup.e2e.ts
+│   │   ├── bergamotError.e2e.ts
+│   │   └── translatePageAndRevert.e2e.ts
+│   ├── popup/                    # popup behaviour on pages without content script
+│   │   └── popupWithoutContentScript.e2e.ts
+│   ├── select-translator/        # in-page text selection flows
+│   │   └── textSelectionPopup.e2e.ts
+│   └── text-translator/          # popup text translation flows
+│       └── translateTypedText.e2e.ts
 ├── helpers/                      # reusable drivers; no test assertions here
 │   ├── browser.ts                # launch browser, extension build checks, pause/close
 │   ├── session.ts                # install extension + log collector wiring
@@ -120,6 +125,38 @@ Uses the default translator (AutoTranslator, first available online provider):
 5. Presses Escape and checks the popup is removed from the shadow root.
 
 Requires network access to the default online translator.
+
+### Text translator (`tests/text-translator/translateTypedText.e2e.ts`)
+
+Uses the default translator (AutoTranslator, first available online provider):
+
+1. Opens a German fixture page and waits for the content script.
+2. Opens the real extension popup, checks that both tabs are present and
+   switches to "Text translation".
+3. Types a German sentence into the input field.
+4. Waits for the translated text in the result area, checks it differs from the
+   input and fails fast when the translator reports an error.
+
+Requires network access to the default online translator.
+
+### Page translator (`tests/page-translator/translatePageAndRevert.e2e.ts`)
+
+1. Opens a German fixture page and the real extension popup.
+2. Checks the "Page translation" tab with the detected German → English
+   language selection.
+3. Clicks "Translate page" and waits until the page text is translated, the
+   progress counters show translated texts without pending or errors, and the
+   button turns into "Show original".
+4. Clicks "Show original" and checks that the original page text is restored
+   and the button returns to "Translate page".
+
+Requires network access to the default online translator.
+
+### Popup without content script (`tests/popup/popupWithoutContentScript.e2e.ts`)
+
+Opens the extension popup on `chrome://version`, where the content script cannot
+run: only the "Text translation" tab must be present (no "Page translation"
+tab), and text typed in the popup must still be translated (requires network).
 
 ## Prerequisites
 

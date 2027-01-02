@@ -1,6 +1,9 @@
 // cspell:ignore puppeteer Puppeteer chromium Chromium bergamot Bergamot offscreen webworker cdp vitest e2e E2E MiB
 
 import type { Browser, Extension, Page, Target } from 'puppeteer';
+import { vi } from 'vitest';
+
+import { clickElement } from './click';
 
 /**
  * Opens the real extension action popup for the given page (as if the user
@@ -110,3 +113,92 @@ export const clickTranslatePageButton = async (popup: Page) => {
 		.setTimeout(10_000)
 		.click();
 };
+
+export const POPUP_TAB_LABELS = {
+	translatePage: 'Page translation',
+	translateText: 'Text translation',
+} as const;
+
+export const PAGE_TRANSLATOR_ACTION_LABELS = {
+	translate: 'Translate page',
+	showOriginal: 'Show original',
+} as const;
+
+export const TEXT_TRANSLATOR_RESULT_PLACEHOLDER = 'Translated text will be here';
+
+const TRANSLATION_ERROR_TEXT_PATTERN = /^\[(?:Error|Unknown error)/i;
+
+export type PopupTabInfo = {
+	label: string;
+	active: boolean;
+};
+
+export const waitForPopupTabs = async (popup: Page) => {
+	await popup.waitForFunction(
+		() => document.querySelectorAll('.TabsMenu-Tab').length > 0,
+		{ timeout: 15_000 },
+	);
+};
+
+export const readPopupTabs = (popup: Page): Promise<PopupTabInfo[]> =>
+	popup.evaluate(() =>
+		Array.from(document.querySelectorAll('.TabsMenu-Tab')).map((tab) => ({
+			label: (tab.textContent ?? '').trim(),
+			active: tab.classList.contains('TabsMenu-Tab_active'),
+		})),
+	);
+
+export const switchPopupTab = async (popup: Page, label: string) => {
+	const handle = await popup.evaluateHandle((tabLabel: string) => {
+		const tabs = Array.from(document.querySelectorAll('.TabsMenu-Tab'));
+		return tabs.find((tab) => (tab.textContent ?? '').trim() === tabLabel) ?? null;
+	}, label);
+
+	const tab = handle.asElement();
+	if (tab === null) {
+		throw new Error(`Popup tab "${label}" is not found`);
+	}
+
+	await clickElement(tab, `"${label}" popup tab`);
+};
+
+export const readPageTranslatorActionLabel = async (popup: Page) =>
+	(
+		await popup.evaluate(
+			() =>
+				document.querySelector('.PageTranslator-TranslateButton')?.textContent ?? '',
+		)
+	).trim();
+
+export const typeTextForTranslation = async (popup: Page, text: string) => {
+	await popup.locator('.TextTranslator textarea').setTimeout(10_000).click();
+	await popup.keyboard.type(text);
+};
+
+export const readTextTranslatorResult = async (popup: Page) =>
+	(
+		await popup.evaluate(
+			() =>
+				document.querySelector('.TextTranslator-ResultText')?.textContent ?? '',
+		)
+	).trim();
+
+/**
+ * Waits until the popup text translator shows a translation for `inputText`.
+ * Fails fast when the translator reports an error in the result area.
+ */
+export const waitForTextTranslationResult = (popup: Page, inputText: string) =>
+	vi.waitUntil(
+		async () => {
+			const result = await readTextTranslatorResult(popup);
+			if (TRANSLATION_ERROR_TEXT_PATTERN.test(result)) {
+				throw new Error(`Translation failed: ${result}`);
+			}
+			if (result === '' || result === '...' || result === inputText) {
+				return undefined;
+			}
+			if (result === TEXT_TRANSLATOR_RESULT_PLACEHOLDER) return undefined;
+			return result;
+		},
+		{ timeout: 30_000, interval: 250 },
+	);

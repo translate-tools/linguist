@@ -55,7 +55,8 @@ const buildFfmpegArgs = (outputPath: string) => [
 	'-i',
 	'-',
 	'-vf',
-	'scale=out_color_matrix=bt709:out_range=limited:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p',
+	// Pad odd dimensions: libx264 with yuv420p requires even width and height
+	'scale=out_color_matrix=bt709:out_range=limited:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p,pad=ceil(iw/2)*2:ceil(ih/2)*2',
 	'-c:v',
 	'libx264',
 	'-preset',
