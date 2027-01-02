@@ -1,0 +1,16 @@
+# E2E tests run inside the official Puppeteer image (Chrome for Testing + libs).
+# The extension must be built beforehand: make build PLATFORMS=chromium
+services:
+  e2e:
+    build:
+      context: ..
+      dockerfile: e2e/Dockerfile
+    init: true
+    environment:
+      E2E_EXTENSION_PATH: /extension
+      # Chrome sandbox needs SYS_ADMIN; disabling it keeps the container portable
+      E2E_NO_SANDBOX: '1'
+      HOME: /home/pptruser
+      PUPPETEER_CACHE_DIR: /home/pptruser/.cache/puppeteer
+    volumes:
+      - ../build/chromium:/extension:ro
