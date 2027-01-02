@@ -26,10 +26,57 @@ its workaround relies on an undocumented environment variable and raw CDP.
 
 Requires Chrome for Testing 149+ (Puppeteer 26.2+ bundles Chrome 160).
 
+## Structure
+
+```
+e2e/
+├── tests/
+│   ├── page-translator/          # extension popup + page translation flows
+│   │   └── bergamotError.e2e.ts
+│   └── select-translator/        # in-page text selection flows
+│       └── textSelectionPopup.e2e.ts
+├── helpers/                      # reusable drivers; no test assertions here
+│   ├── browser.ts                # launch browser, extension build checks, pause/close
+│   ├── session.ts                # install extension + log collector wiring
+│   ├── logs.ts                   # console/exception collection from all contexts
+│   ├── optionsPage.ts            # options page UI driver (select translator, save)
+│   ├── popupPage.ts              # extension action popup driver
+│   ├── fixturePage.ts            # fixture pages, content-script readiness, selection
+│   ├── shadowDom.ts              # CDP DOM access to closed shadow roots
+│   ├── click.ts                  # pointer click with DOM fallback + diagnostics
+│   ├── staticServer.ts           # local HTTP server for fixtures/
+│   ├── artifacts.ts              # failure diagnostics writer
+│   └── wait.ts                   # polling helper
+├── fixtures/                     # real HTML pages served over HTTP
+│   ├── germanPage.html
+│   └── textSelectionPage.html
+├── vitest.config.ts              # include: tests/**/*.e2e.ts
+├── Dockerfile, docker-compose.yml
+└── README.md
+```
+
+### Adding tests
+
+- Create `tests/<area>/<scenario>.e2e.ts`; one file is one user flow (or a small
+  related group sharing expensive setup).
+- Keep assertions and scenario steps in the test file; move reusable UI/DOM
+  interactions into `helpers/` split by responsibility (browser, one page/UI
+  surface per file).
+- Each test file launches its own browser and installs the extension into a fresh
+  profile. Tests inside a file may share the browser via a file-level setup, but
+  should open their own tabs/fixture pages. Files are run sequentially by default
+  (`fileParallelism: false`) because they use real network and browsers; enable it
+  only when your CI can afford parallel Chrome instances.
+- Run a subset with `npm test -- tests/page-translator` (or `npx vitest run
+  tests/select-translator` inside `e2e/`).
+- Fixtures are plain files in `fixtures/`; `startFixtureServer()` serves the whole
+  directory over HTTP.
+
 ## What is tested
 
-`bergamotPageTranslation.e2e.ts` reproduces
-[translate-tools/linguist#623](https://github.com/translate-tools/linguist/issues/623):
+### Page translator (`tests/page-translator/bergamotError.e2e.ts`)
+
+Reproduces [translate-tools/linguist#623](https://github.com/translate-tools/linguist/issues/623):
 
 1. The extension is installed into a fresh Chromium profile.
 2. The options page is opened and Bergamot is selected in the real
@@ -53,6 +100,20 @@ A local fixture page is used instead of `mydealz.de` because the failure depends
 only on loading the Bergamot model for a German page, not on site-specific markup.
 Set `E2E_PAGE_URL=https://www.mydealz.de/gruppe/freebies` to run against the live
 page from the bug report.
+
+### Select translator (`tests/select-translator/textSelectionPopup.e2e.ts`)
+
+Uses the default translator (AutoTranslator, first available online provider):
+
+1. Opens a German fixture page and waits for the content script.
+2. Selects a sentence with a real mouse drag.
+3. Clicks the translate button rendered in the content script's closed shadow root
+   (located and clicked through CDP geometry, like a user).
+4. Waits for the translated text in the on-page popup and checks it differs from
+   the selected text.
+5. Presses Escape and checks the popup is removed from the shadow root.
+
+Requires network access to the default online translator.
 
 ## Prerequisites
 
@@ -96,5 +157,5 @@ Chrome as `pptruser` and passes `E2E_NO_SANDBOX=1` so Chrome can run without the
 
 ## Failure artifacts
 
-On failure the test writes the popup/page HTML, a screenshot and the collected
-console log to `e2e/.artifacts/` (ignored by git).
+On failure the test writes the collected console log plus page HTML and
+screenshots to `e2e/.artifacts/<test-name>/` (ignored by git).

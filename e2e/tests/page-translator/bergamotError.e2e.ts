@@ -1,0 +1,204 @@
+// cspell:ignore puppeteer Puppeteer chromium Chromium bergamot Bergamot offscreen webworker cdp vitest e2e E2E MiB
+
+import type { Page } from 'puppeteer';
+import { describe, expect, onTestFinished, test } from 'vitest';
+
+import { writeFailureArtifacts } from '../../helpers/artifacts';
+import {
+	closeBrowserForTest,
+	ensureExtensionBuild,
+	launchBrowser,
+	resolveExtensionPath,
+} from '../../helpers/browser';
+import {
+	readPageText,
+	waitForContentScriptReady,
+	waitForContentScriptRealm,
+} from '../../helpers/fixturePage';
+import { ExtensionLogCollector, type LogEntry } from '../../helpers/logs';
+import {
+	BERGAMOT_TRANSLATOR,
+	configureTranslatorInOptions,
+} from '../../helpers/optionsPage';
+import {
+	clickTranslatePageButton,
+	openActionPopup,
+	readPageTranslatorCounters,
+	readPageTranslatorLanguageLabels,
+	waitForPopupReady,
+} from '../../helpers/popupPage';
+import { installTestExtension } from '../../helpers/session';
+import { startFixtureServer } from '../../helpers/staticServer';
+import { waitFor } from '../../helpers/wait';
+
+// Issue #623: Chromium Bergamot translation exceeds the runtime message limit
+const OVERSIZED_MESSAGE_PATTERN = /exceeded maximum allowed size of 64\s*MiB/i;
+
+// The first run downloads the German -> English Bergamot model (~23 MB)
+const MODEL_DOWNLOAD_TIMEOUT_MS = 240_000;
+
+describe('Page translator', () => {
+	test('reproduces #623: Bergamot error and untranslated page', async () => {
+		const extensionPath = resolveExtensionPath();
+		await ensureExtensionBuild(extensionPath);
+
+		const fixtureServer = await startFixtureServer();
+		onTestFinished(() => fixtureServer.close());
+
+		const pageUrl =
+			process.env.E2E_PAGE_URL ?? `${fixtureServer.url}germanPage.html`;
+
+		const browser = await launchBrowser();
+		const collector = new ExtensionLogCollector();
+		let extensionId: string | null = null;
+
+		onTestFinished(() =>
+			closeBrowserForTest(browser, () =>
+				[
+					`Extension ID: ${extensionId ?? '<extension was not installed>'}`,
+					`Test page: ${pageUrl}`,
+					`Popup URL: chrome-extension://${
+						extensionId ?? '<extension was not installed>'
+					}/pages/popup/popup.html`,
+					'Service worker console (where the 64 MiB error is logged):',
+					'  chrome://extensions -> Developer mode -> this extension -> ' +
+						'"service worker" inspect link',
+					'Collected extension logs:',
+					collector.format(),
+				].join('\n'),
+			),
+		);
+
+		let optionsPage: Page | null = null;
+		let testPage: Page | null = null;
+		let popupPage: Page | null = null;
+
+		const collectDiagnostics = async () => {
+			const sections: string[] = [];
+
+			sections.push(`Collected extension logs:\n${collector.format()}`);
+			sections.push(
+				`Browser targets: ${browser
+					.targets()
+					.map((target) => `${target.type()} ${target.url()}`)
+					.join('; ')}`,
+			);
+
+			if (popupPage !== null) {
+				try {
+					sections.push(
+						`Popup language labels: ${JSON.stringify(
+							await readPageTranslatorLanguageLabels(popupPage),
+						)}`,
+					);
+					sections.push(
+						`Popup counters: ${JSON.stringify(
+							await readPageTranslatorCounters(popupPage),
+						)}`,
+					);
+				} catch (error) {
+					sections.push(`Failed to read popup state: ${String(error)}`);
+				}
+			}
+
+			if (testPage !== null) {
+				try {
+					const text = await readPageText(testPage);
+					sections.push(`Page text length: ${text.length}`);
+				} catch (error) {
+					sections.push(`Failed to read page text: ${String(error)}`);
+				}
+			}
+
+			return sections.join('\n');
+		};
+
+		try {
+			const { extension } = await installTestExtension(
+				browser,
+				extensionPath,
+				collector,
+			);
+			extensionId = extension.id;
+
+			const setupPage = await browser.newPage();
+			optionsPage = setupPage;
+			collector.attachPage(setupPage, 'options');
+			await configureTranslatorInOptions(setupPage, extension, BERGAMOT_TRANSLATOR);
+
+			const page = await browser.newPage();
+			testPage = page;
+			collector.attachPage(page, 'page');
+			await page.goto(pageUrl, { waitUntil: 'load' });
+			await waitForContentScriptRealm(page, extension);
+			await waitForContentScriptReady(setupPage, page.url());
+
+			await setupPage.close();
+			optionsPage = null;
+			await page.bringToFront();
+
+			const originalPageText = await readPageText(page);
+
+			const openedPopup = await openActionPopup(browser, extension, page);
+			popupPage = openedPopup;
+			collector.attachPage(openedPopup, 'popup');
+			await waitForPopupReady(openedPopup);
+
+			const languageLabels = await readPageTranslatorLanguageLabels(openedPopup);
+			expect(languageLabels).toEqual(['German', 'English']);
+
+			await clickTranslatePageButton(openedPopup);
+
+			const errorEntry: LogEntry = await collector.waitForEntry(
+				(entry) => OVERSIZED_MESSAGE_PATTERN.test(entry.text),
+				{
+					timeout: MODEL_DOWNLOAD_TIMEOUT_MS,
+					description: 'oversized runtime message error in extension console',
+					onTimeout: collectDiagnostics,
+					failFast: (entry) =>
+						/(Could not fetch .* model|No model for '|bergamot\.s3\.amazonaws\.com)/i.test(
+							entry.text,
+						),
+					failFastMessage:
+						'Model loading failed before the messaging error appeared.',
+				},
+			);
+
+			console.log(
+				`Captured oversized message error in "${errorEntry.source}" (${errorEntry.kind}):\n` +
+					errorEntry.text,
+			);
+			console.log(`Captured extension logs:\n${collector.format()}`);
+
+			expect(errorEntry.text).toMatch(OVERSIZED_MESSAGE_PATTERN);
+			expect(errorEntry.text).toMatch(/64\s*MiB/);
+
+			const counters = await waitFor(
+				async () => {
+					const value = await readPageTranslatorCounters(openedPopup);
+					return (value['Pending'] ?? 0) > 0 ? value : null;
+				},
+				{
+					timeout: 15_000,
+					description: 'popup Pending counter to become greater than zero',
+					onTimeout: collectDiagnostics,
+				},
+			);
+
+			expect(counters['Translated'] ?? 0).toBe(0);
+			expect(counters['Pending'] ?? 0).toBeGreaterThan(0);
+
+			const pageTextAfter = await readPageText(page);
+			const originalSnippet = originalPageText.trim().slice(0, 60);
+			expect(pageTextAfter).toContain(originalSnippet);
+		} catch (error) {
+			await writeFailureArtifacts({
+				name: 'page-translator-bergamot-error',
+				logsText: await collectDiagnostics(),
+				pages: { options: optionsPage, popup: popupPage, page: testPage },
+			});
+			throw error;
+		}
+	});
+});
+

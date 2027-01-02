@@ -5,32 +5,58 @@ import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const fixturesDirectory = fileURLToPath(new URL('../fixtures/', import.meta.url));
+const fixturesDirectory = path.resolve(
+	fileURLToPath(new URL('../fixtures/', import.meta.url)),
+);
 
 export type StaticServer = {
 	url: string;
 	close(): Promise<void>;
 };
 
+const contentTypeFor = (filePath: string) => {
+	if (filePath.endsWith('.html')) return 'text/html; charset=utf-8';
+	if (filePath.endsWith('.css')) return 'text/css; charset=utf-8';
+	if (filePath.endsWith('.js') || filePath.endsWith('.mjs')) {
+		return 'text/javascript; charset=utf-8';
+	}
+	if (filePath.endsWith('.json')) return 'application/json; charset=utf-8';
+	if (filePath.endsWith('.svg')) return 'image/svg+xml';
+	return 'application/octet-stream';
+};
+
 /**
- * Serves the local German fixture page over HTTP, so the extension content
- * script is injected into a real page as it would be on the web.
+ * Serves everything from `fixtures/` over HTTP, so the extension content
+ * script is injected into real pages as it would be on the web.
+ * `/` maps to `germanPage.html`.
  */
 export const startFixtureServer = async (): Promise<StaticServer> => {
-	const page = await readFile(path.join(fixturesDirectory, 'germanPage.html'));
+	const server = createServer(async (request, response) => {
+		const requestPath = decodeURIComponent((request.url ?? '/').split('?')[0] ?? '/');
+		const relativePath =
+			requestPath === '/' ? 'germanPage.html' : requestPath.replace(/^\/+/, '');
+		const resolvedPath = path.resolve(fixturesDirectory, relativePath);
 
-	const server = createServer((request, response) => {
-		if (request.url === '/' || request.url === '/germanPage.html') {
-			response.writeHead(200, {
-				'content-type': 'text/html; charset=utf-8',
-				'cache-control': 'no-store',
-			});
-			response.end(page);
+		if (
+			resolvedPath !== fixturesDirectory &&
+			!resolvedPath.startsWith(`${fixturesDirectory}${path.sep}`)
+		) {
+			response.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+			response.end('Forbidden');
 			return;
 		}
 
-		response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-		response.end('Not found');
+		try {
+			const contents = await readFile(resolvedPath);
+			response.writeHead(200, {
+				'content-type': contentTypeFor(resolvedPath),
+				'cache-control': 'no-store',
+			});
+			response.end(contents);
+		} catch {
+			response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+			response.end('Not found');
+		}
 	});
 
 	await new Promise<void>((resolve, reject) => {
@@ -55,3 +81,4 @@ export const startFixtureServer = async (): Promise<StaticServer> => {
 			}),
 	};
 };
+

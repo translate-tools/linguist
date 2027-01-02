@@ -10,8 +10,8 @@ export default defineConfig({
 	test: {
 		environment: 'node',
 		dir: e2eDirectory,
-		include: ['**/*.e2e.ts'],
-		// Bergamot models are downloaded from the network on first run
+		include: ['tests/**/*.e2e.ts'],
+		// Tests launch a real browser and use external network services
 		testTimeout: 300_000,
 		hookTimeout: 60_000,
 		fileParallelism: false,
