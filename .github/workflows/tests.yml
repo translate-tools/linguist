@@ -112,6 +112,9 @@ jobs:
           path: ~/.cache/puppeteer
           key: ${{ steps.cache-puppeteer-restore.outputs.cache-primary-key }}
 
+      - name: Install ffmpeg for session recording
+        run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+
       - name: Run e2e tests
         working-directory: ./e2e
         env:

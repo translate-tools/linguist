@@ -51,7 +51,8 @@ e2e/
 │   ├── shadowDom.ts              # CDP DOM access to closed shadow roots
 │   ├── click.ts                  # app-specific select-menu click fallback
 │   ├── staticServer.ts           # sirv-based HTTP server for fixtures/
-│   ├── video.ts                  # opt-in mp4 recording of tested pages + key-frame dwell
+│   ├── video.ts                  # opt-in mp4 recording (CDP screencast + ffmpeg) + key-frame dwell
+│   ├── withTimeout.ts            # promise timeout helper for diagnostic calls
 │   └── artifacts.ts              # failure diagnostics writer
 ├── fixtures/                     # real HTML pages served over HTTP
 │   ├── germanPage.html
@@ -127,6 +128,8 @@ Requires network access to the default online translator.
   Default path: `../build/chromium` relative to this directory.
 - Node.js >= 20.
 - Network access to `bergamot.s3.amazonaws.com`.
+- [ffmpeg](https://ffmpeg.org/) in `PATH` — only for session recordings
+  (`E2E_RECORD=1`); skipped with a warning when missing.
 
 ## Run on host
 
@@ -180,9 +183,24 @@ screenshots to `e2e/.artifacts/<test-name>/` (ignored by git).
 
 Set `E2E_RECORD=1` to record an mp4 video for every page target a test drives
 (`page.mp4`, `popup.mp4`, …) into `e2e/.artifacts/<test-name>/`, next to the
-failure artifacts. Recordings use Puppeteer's
-[`page.record()`](https://pptr.dev/api/puppeteer.page.record) (Chrome for Testing
-153+, no ffmpeg required) and are kept for passing runs too. Tests hold key
+failure artifacts; recordings are kept for passing runs too. Tests hold key
 states (selection, translated text, counters) for a moment with `holdKeyFrame`
-so they stay visible in the video. The CI `e2e` job sets `E2E_RECORD=1`; videos
-are uploaded as part of the `e2e-artifacts` artifact.
+so they stay visible in the video.
+
+Frames come from the CDP screencast (`Page.startScreencast`): Chrome pushes a
+PNG frame whenever the tested page repaints, and the latest frame is repeated
+at ~10 fps to fill the video timeline, so states stay on screen in real time
+even between repaints. The screencast only streams frames and cannot write a
+video file, so an encoder is still needed: [ffmpeg](https://ffmpeg.org/)
+encodes them to H.264 yuv420p with explicit limited-range BT.709 conversion
+and tags, so colors match the browser in every player. Chrome's own recorder
+`Page.startScreenRecording` (Puppeteer `page.record()`) would avoid the ffmpeg
+dependency, but it records full-range AV1 without quality/bitrate controls,
+so light tones clip to white when read as limited range and text looks
+blurry. Screenshot polling (`page.screenshot()`) is also avoided: it blocks on
+background tabs in Linux headless Chrome
+([issue 571157133](https://issues.chromium.org/issues/571157133)) and forces a
+full render on every frame. ffmpeg must be in `PATH` — the Docker image
+installs it and the CI job ensures it is present; without ffmpeg recording is
+skipped with a warning. The CI `e2e` job sets `E2E_RECORD=1`; videos are
+uploaded as part of the `e2e-artifacts` artifact.

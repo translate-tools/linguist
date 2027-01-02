@@ -6,7 +6,13 @@ import { fileURLToPath } from 'node:url';
 
 import type { Page } from 'puppeteer';
 
+import { withTimeout } from './withTimeout';
+
 const artifactsRoot = fileURLToPath(new URL('../.artifacts/', import.meta.url));
+
+// Screenshot of a background tab never returns in Linux headless Chrome
+// (chromium issue 571157133), so artifact captures are bounded
+const ARTIFACT_CAPTURE_TIMEOUT_MS = 5_000;
 
 /**
  * Directory for artifacts of a test: `e2e/.artifacts/<name>/`
@@ -47,20 +53,36 @@ export const writeFailureArtifacts = async ({
 		if (page === null || page === undefined) continue;
 
 		try {
-			await writeFile(
-				path.join(directory, `${pageName}.html`),
-				await page.content(),
-				'utf8',
+			const content = await withTimeout(
+				page.content(),
+				ARTIFACT_CAPTURE_TIMEOUT_MS,
+				null,
 			);
+			if (content === null) {
+				console.warn(`Timed out writing ${pageName}.html: page is not responding`);
+			} else {
+				await writeFile(path.join(directory, `${pageName}.html`), content, 'utf8');
+			}
 		} catch (error) {
 			console.warn(`Failed to write ${pageName}.html:`, error);
 		}
 
 		try {
-			await page.screenshot({
-				path: path.join(directory, `${pageName}.png`),
-				fullPage: true,
-			});
+			const written = await withTimeout(
+				page
+					.screenshot({
+						path: path.join(directory, `${pageName}.png`),
+						fullPage: true,
+					})
+					.then(() => true),
+				ARTIFACT_CAPTURE_TIMEOUT_MS,
+				false,
+			);
+			if (!written) {
+				console.warn(
+					`Timed out writing ${pageName}.png: page is not responding (background tab?)`,
+				);
+			}
 		} catch (error) {
 			console.warn(`Failed to write ${pageName}.png:`, error);
 		}
