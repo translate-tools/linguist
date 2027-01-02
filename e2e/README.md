@@ -225,12 +225,15 @@ states (selection, translated text, counters) for a moment with `holdKeyFrame`
 so they stay visible in the video.
 
 Frames come from the CDP screencast (`Page.startScreencast`): Chrome pushes a
-PNG frame whenever the tested page repaints, and the latest frame is repeated
-at ~10 fps to fill the video timeline, so states stay on screen in real time
-even between repaints. The screencast only streams frames and cannot write a
-video file, so an encoder is still needed: [ffmpeg](https://ffmpeg.org/)
-encodes them to H.264 yuv420p with explicit limited-range BT.709 conversion
-and tags, so colors match the browser in every player. Chrome's own recorder
+PNG frame whenever the tested page repaints. Frames are buffered during the
+test and encoded when it finishes, repeated at ~10 fps to fill the timeline in
+real time, including during static states. The screencast only streams frames
+and cannot write a video file, so an encoder is still needed:
+[ffmpeg](https://ffmpeg.org/) encodes them to H.264 yuv420p with explicit
+limited-range BT.709 conversion and tags, so colors match the browser in every
+player. Since a video stream has a fixed frame size, frames are fitted onto a
+canvas sized to the largest captured frame — the popup window resizes with its
+content, and mixed frame sizes would corrupt the video. Chrome's own recorder
 `Page.startScreenRecording` (Puppeteer `page.record()`) would avoid the ffmpeg
 dependency, but it records full-range AV1 without quality/bitrate controls,
 so light tones clip to white when read as limited range and text looks

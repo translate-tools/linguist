@@ -1,6 +1,7 @@
 // cspell:ignore puppeteer Puppeteer chromium Chromium e2e E2E mp4 ffmpeg vitest png yuv bt709 libx264 crf faststart bicubic rnd chroma stderr screencast
 
 import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -31,10 +32,28 @@ const VIDEO_FRAME_INTERVAL_MS = Math.round(1000 / VIDEO_FPS);
 const VIDEO_MAX_WIDTH = 1280;
 const VIDEO_MAX_HEIGHT = 900;
 
+type CapturedFrame = {
+	at: number;
+	png: Buffer;
+};
+
+const toEven = (value: number) => value + (value % 2);
+
 /**
- * The CDP screencast only streams frames (PNG/JPEG) and cannot produce a
- * video file, so an encoder is still required: ffmpeg encodes the frames to
- * H.264 yuv420p with explicit limited-range BT.709 conversion and tags.
+ * Reads frame dimensions from the PNG IHDR chunk
+ */
+const readPngSize = (png: Buffer) => ({
+	width: png.readUInt32BE(16),
+	height: png.readUInt32BE(20),
+});
+
+/**
+ * The CDP screencast only streams frames (PNG) and cannot produce a video
+ * file, so ffmpeg encodes the captured frames to H.264 yuv420p with explicit
+ * limited-range BT.709 conversion and tags. A video stream has a fixed frame
+ * size, while recorded pages can change size during a test (for example the
+ * popup window grows with its content), so frames are fitted onto a canvas
+ * sized to the largest captured frame.
  *
  * Chrome's own recorder `Page.startScreenRecording` (Puppeteer
  * `page.record()`) would avoid the ffmpeg dependency, but it encodes
@@ -42,41 +61,54 @@ const VIDEO_MAX_HEIGHT = 900;
  * white (full range read as limited) and text looks blurry in common
  * players — that is why it is not used.
  */
-const buildFfmpegArgs = (outputPath: string) => [
-	'-y',
-	'-loglevel',
-	'error',
-	'-f',
-	'image2pipe',
-	'-framerate',
-	String(VIDEO_FPS),
-	'-c:v',
-	'png',
-	'-i',
-	'-',
-	'-vf',
-	// Pad odd dimensions: libx264 with yuv420p requires even width and height
-	'scale=out_color_matrix=bt709:out_range=limited:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p,pad=ceil(iw/2)*2:ceil(ih/2)*2',
-	'-c:v',
-	'libx264',
-	'-preset',
-	'veryfast',
-	'-crf',
-	'18',
-	'-pix_fmt',
-	'yuv420p',
-	'-color_range',
-	'tv',
-	'-colorspace',
-	'bt709',
-	'-color_primaries',
-	'bt709',
-	'-color_trc',
-	'bt709',
-	'-movflags',
-	'+faststart',
-	outputPath,
-];
+const buildFfmpegArgs = (
+	outputPath: string,
+	canvasWidth: number,
+	canvasHeight: number,
+) => {
+	const videoFilters = [
+		// Fit the frame into the canvas and center it
+		`pad=${canvasWidth}:${canvasHeight}:(ow-iw)/2:(oh-ih)/2:black`,
+		// Convert to limited-range BT.709 and tag it
+		'scale=out_color_matrix=bt709:out_range=limited:flags=bicubic+accurate_rnd+full_chroma_int',
+		'format=yuv420p',
+	].join(',');
+
+	return [
+		'-y',
+		'-loglevel',
+		'error',
+		'-f',
+		'image2pipe',
+		'-framerate',
+		String(VIDEO_FPS),
+		'-c:v',
+		'png',
+		'-i',
+		'-',
+		'-vf',
+		videoFilters,
+		'-c:v',
+		'libx264',
+		'-preset',
+		'veryfast',
+		'-crf',
+		'18',
+		'-pix_fmt',
+		'yuv420p',
+		'-color_range',
+		'tv',
+		'-colorspace',
+		'bt709',
+		'-color_primaries',
+		'bt709',
+		'-color_trc',
+		'bt709',
+		'-movflags',
+		'+faststart',
+		outputPath,
+	];
+};
 
 const ensureFfmpeg = () => {
 	if (spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0) {
@@ -90,43 +122,30 @@ const ensureFfmpeg = () => {
 	return false;
 };
 
-const sleep = (durationMs: number) =>
-	new Promise((resolve) => setTimeout(resolve, durationMs));
+const encodeVideo = async (
+	filePath: string,
+	frames: CapturedFrame[],
+	stoppedAt: number,
+) => {
+	const maxWidth = frames.reduce(
+		(width, frame) => Math.max(width, readPngSize(frame.png).width),
+		0,
+	);
+	const maxHeight = frames.reduce(
+		(height, frame) => Math.max(height, readPngSize(frame.png).height),
+		0,
+	);
 
-/**
- * Starts recording the page into `e2e/.artifacts/<name>/<fileName>` as an mp4
- * video (H.264, limited-range BT.709). No-op unless `E2E_RECORD=1` and ffmpeg
- * is available.
- *
- * Frames come from the CDP screencast: Chrome pushes a PNG frame whenever the
- * page repaints, and the latest frame is repeated at a fixed frame rate to
- * fill the video timeline. This avoids `page.screenshot()` polling, which
- * blocks on background tabs in Linux headless Chrome (chromium issue
- * 571157133) and forces a full render on every captured frame.
- *
- * Must be called inside a test body: the recording is stopped (and the file
- * finalized) via `onTestFinished`, which runs before the browser is closed.
- */
-export const recordPageVideo = async (
-	page: Page,
-	{ name, fileName }: RecordPageVideoOptions,
-): Promise<PageRecording | null> => {
-	if (!isVideoRecordingEnabled()) return null;
-	if (!ensureFfmpeg()) return null;
+	const ffmpeg = spawn(
+		'ffmpeg',
+		buildFfmpegArgs(filePath, toEven(maxWidth), toEven(maxHeight)),
+		{ stdio: ['pipe', 'ignore', 'pipe'] },
+	);
 
-	const directory = resolveArtifactDirectory(name);
-	await mkdir(directory, { recursive: true });
-
-	const filePath = path.join(directory, fileName);
-	const ffmpeg = spawn('ffmpeg', buildFfmpegArgs(filePath), {
-		stdio: ['pipe', 'ignore', 'pipe'],
-	});
-
-	// Recording is a diagnostic aid, so failures must not fail the test
 	let spawnError: Error | null = null;
 	ffmpeg.once('error', (error) => {
 		spawnError = error;
-		console.warn(`Failed to start video recording "${filePath}":`, error);
+		console.warn(`Failed to encode video "${filePath}":`, error);
 	});
 	// Ignore EPIPE errors when ffmpeg exits before the next frame is written
 	ffmpeg.stdin.on('error', () => {});
@@ -141,14 +160,82 @@ export const recordPageVideo = async (
 		ffmpeg.once('close', (code) => resolve(code));
 	});
 
+	// Repeat each frame for its time slots, so the video keeps real-time pacing
+	let frameIndex = 0;
+	for (
+		let slotAt = frames[0].at;
+		slotAt < stoppedAt;
+		slotAt += VIDEO_FRAME_INTERVAL_MS
+	) {
+		while (
+			frameIndex + 1 < frames.length &&
+			frames[frameIndex + 1].at <= slotAt
+		) {
+			frameIndex++;
+		}
+
+		if (spawnError !== null) break;
+
+		if (!ffmpeg.stdin.write(frames[frameIndex].png)) {
+			const drained = once(ffmpeg.stdin, 'drain').catch(() => {});
+			await Promise.race([drained, closed]);
+		}
+	}
+
+	ffmpeg.stdin.end();
+	const code = await closed;
+	if (spawnError !== null) return;
+	if (code !== 0) {
+		console.warn(
+			`ffmpeg exited with code ${code} while encoding "${filePath}":\n${stderr}`,
+		);
+	}
+};
+
+/**
+ * Starts recording the page into `e2e/.artifacts/<name>/<fileName>` as an mp4
+ * video (H.264, limited-range BT.709). No-op unless `E2E_RECORD=1` and ffmpeg
+ * is available.
+ *
+ * Frames come from the CDP screencast: Chrome pushes a PNG frame whenever the
+ * page repaints. Frames are buffered during the test and encoded on stop,
+ * once the largest frame size is known, so pages that change size during a
+ * test (e.g. the popup window grows with its content) still produce a valid
+ * video. This avoids `page.screenshot()` polling, which blocks on background
+ * tabs in Linux headless Chrome (chromium issue 571157133) and forces a full
+ * render on every captured frame.
+ *
+ * Must be called inside a test body: the recording is stopped (and the file
+ * finalized) via `onTestFinished`, which runs before the browser is closed.
+ */
+export const recordPageVideo = async (
+	page: Page,
+	{ name, fileName }: RecordPageVideoOptions,
+): Promise<PageRecording | null> => {
+	if (!isVideoRecordingEnabled()) return null;
+	if (!ensureFfmpeg()) return null;
+
+	const directory = resolveArtifactDirectory(name);
+	await mkdir(directory, { recursive: true });
+	const filePath = path.join(directory, fileName);
+
+	let stopped = false;
+	const frames: CapturedFrame[] = [];
+
 	// Frames are pushed by the CDP screencast on every repaint of the page
 	const session = await page.createCDPSession();
-	let lastFrame: Buffer | null = null;
-	let receivedFrames = 0;
-
 	session.on('Page.screencastFrame', (event) => {
-		lastFrame = Buffer.from(event.data, 'base64');
-		receivedFrames++;
+		const png = Buffer.from(event.data, 'base64');
+
+		// Drop identical consecutive frames: the encoder repeats them anyway
+		const lastFrame = frames.at(-1);
+		if (
+			!stopped &&
+			png.length >= 24 &&
+			(lastFrame === undefined || !lastFrame.png.equals(png))
+		) {
+			frames.push({ at: Date.now(), png });
+		}
 
 		void session
 			.send('Page.screencastFrameAck', { sessionId: event.sessionId })
@@ -166,44 +253,15 @@ export const recordPageVideo = async (
 	} catch (error) {
 		console.warn(`Failed to start screencast for "${filePath}":`, error);
 		await session.detach().catch(() => {});
-		ffmpeg.stdin.end();
-		await closed;
 		return null;
 	}
 
 	console.log(`Recording page video to ${filePath}`);
 
-	let stopped = false;
-	let slotAt = Date.now();
-
-	const pumpFrames = async () => {
-		while (!stopped) {
-			if (lastFrame !== null && !ffmpeg.stdin.writableEnded) {
-				// Repeat the latest frame for every elapsed slot, so the video
-				// keeps real-time pacing and dwells on states between repaints
-				const slots = Math.min(
-					Math.max(1, Math.round((Date.now() - slotAt) / VIDEO_FRAME_INTERVAL_MS)),
-					VIDEO_FPS,
-				);
-				slotAt += slots * VIDEO_FRAME_INTERVAL_MS;
-
-				for (let slot = 0; slot < slots; slot++) {
-					ffmpeg.stdin.write(lastFrame);
-				}
-			}
-
-			const delay = slotAt + VIDEO_FRAME_INTERVAL_MS - Date.now();
-			await sleep(delay > 0 ? delay : VIDEO_FRAME_INTERVAL_MS);
-		}
-	};
-
-	const pumpPromise = pumpFrames();
-
 	const stop = async () => {
 		if (stopped) return;
 		stopped = true;
-
-		await pumpPromise;
+		const stoppedAt = Date.now();
 
 		try {
 			await session.send('Page.stopScreencast');
@@ -212,18 +270,12 @@ export const recordPageVideo = async (
 		}
 		await session.detach().catch(() => {});
 
-		ffmpeg.stdin.end();
-
-		const code = await closed;
-		if (receivedFrames === 0) {
+		if (frames.length === 0) {
 			console.warn(`No screencast frames were received for "${filePath}"`);
+			return;
 		}
-		if (spawnError !== null) return;
-		if (code !== 0) {
-			console.warn(
-				`ffmpeg exited with code ${code} while encoding "${filePath}":\n${stderr}`,
-			);
-		}
+
+		await encodeVideo(filePath, frames, stoppedAt);
 	};
 
 	onTestFinished(stop);
