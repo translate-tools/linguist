@@ -15,7 +15,7 @@ const e2eDirectory = fileURLToPath(new URL('.', import.meta.url));
 // CPU, and bursts are visible to the external translation services.
 const DEFAULT_MAX_WORKERS = Math.max(
 	1,
-	Math.floor(availableParallelism() / 2),
+	Math.min(6, Math.floor(availableParallelism() / 2)),
 );
 
 const readMaxWorkers = () => {
