@@ -63,3 +63,66 @@ jobs:
         with:
           name: build-files
           path: build
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-build
+
+      - name: Restore third party artifacts
+        id: cache-thirdparty-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ./thirdparty/bergamot/build
+          key: ${{ runner.os }}-thirdparty-${{ hashFiles('./thirdparty/bergamot/**') }}
+
+      - name: Compile third party artifacts with docker
+        if: steps.cache-thirdparty-restore.outputs.cache-hit != 'true'
+        shell: bash
+        run: make buildThirdparty
+
+      - name: Save third party artifacts
+        id: cache-thirdparty-save
+        uses: actions/cache/save@v4
+        with:
+          path: ./thirdparty/bergamot/build
+          key: ${{ steps.cache-thirdparty-restore.outputs.cache-primary-key }}
+
+      # e2e tests install the extension from `build/chromium`
+      - name: Build Chromium extension
+        run: make prepare buildAll PLATFORMS="chromium"
+
+      - name: Restore Puppeteer browser cache
+        id: cache-puppeteer-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/puppeteer
+          key: ${{ runner.os }}-puppeteer-${{ hashFiles('./e2e/package-lock.json') }}
+
+      - name: Install e2e dependencies
+        working-directory: ./e2e
+        run: npm install
+
+      - name: Save Puppeteer browser cache
+        id: cache-puppeteer-save
+        if: steps.cache-puppeteer-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/puppeteer
+          key: ${{ steps.cache-puppeteer-restore.outputs.cache-primary-key }}
+
+      - name: Run e2e tests
+        working-directory: ./e2e
+        env:
+          # GitHub-hosted Ubuntu restricts unprivileged user namespaces, so Chrome sandbox is unavailable
+          E2E_NO_SANDBOX: '1'
+        run: npm test
+
+      - name: Archive e2e artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: e2e/.artifacts
+          if-no-files-found: ignore

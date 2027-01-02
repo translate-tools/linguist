@@ -149,6 +149,15 @@ The compose service mounts `../build/chromium` as `/extension`, runs headless
 Chrome as `pptruser` and passes `E2E_NO_SANDBOX=1` so Chrome can run without the
 `SYS_ADMIN` capability.
 
+## CI
+
+The `e2e` job in [`.github/workflows/tests.yml`](../.github/workflows/tests.yml)
+installs dependencies, builds the extension for the `chromium` target (reusing
+the cached Bergamot third-party build), then runs `npm test` in this directory
+with `E2E_NO_SANDBOX=1` since GitHub-hosted Ubuntu restricts unprivileged user
+namespaces. Failure diagnostics from `e2e/.artifacts/` are uploaded as the
+`e2e-artifacts` artifact on every run.
+
 ## Environment variables
 
 | Variable              | Default            | Description                                                    |
