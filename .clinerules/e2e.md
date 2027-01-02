@@ -91,8 +91,23 @@ paths:
   Do not depend on translated UI text for selectors when a stable attribute or
   class exists.
 - Some Chromium-only behavior (offscreen workers, message size limits) differs
-  from Firefox's MV2 path. Browser-specific e2e must state its target browser;
-  do not assume a Chromium test covers Firefox behavior.
+  from Firefox's MV2 path, and Puppeteer's Firefox (WebDriver BiDi) cannot
+  drive extension contexts at all: `Extension.triggerAction()`/`workers()`/
+  `pages()` and `page.extensionRealms()`/`Page.createCDPSession()` are
+  unsupported over BiDi, extension pages/popup/background logs are not exposed,
+  and the origin is `moz-extension://<uuid>`. Chromium-only e2e; a Firefox
+  suite needs a separate harness. Never assume a Chromium test covers Firefox.
+- `extension.triggerAction(page)` works for any tab target, including
+  `chrome://` pages — use a special page (e.g. `chrome://version`) to test the
+  popup without a content script.
+- The popup builds its tab list on mount from a short content-script ping. For
+  flows that need the "Page translation" tab, wait for content-script
+  readiness (`waitForContentScriptReady`) from an extension page before
+  triggering the action.
+- Do not assert a clean/empty extension log: the background logs benign
+  exceptions (e.g. install-time injection into `about:blank` and extension
+  pages: `Cannot access contents of url ...`). Keep logs in failure
+  diagnostics and assert user-visible outcomes instead.
 
 ## Waiting, polling and timeouts
 
@@ -178,7 +193,10 @@ paths:
 - Register cleanup (`onTestFinished`) immediately after acquiring each resource
   (browser, server, CDP session, temporary files). Prefer framework cleanup
   hooks over `try/finally` for resource disposal; use explicit try/catch when
-  behavior under test requires it.
+  behavior under test requires it. Vitest runs `onTestFinished` callbacks in
+  reverse registration order: register browser/page cleanup first so
+  later-registered flushes (video recording stop, artifact writes) run before
+  the browser closes.
 - Do not assume ordering between `onTestFailed` and `onTestFinished`: write
   failure artifacts and enrich errors inside the test's own catch while pages
   and browser are alive, or make cleanup ordering explicit. Never depend on
@@ -211,6 +229,21 @@ paths:
   popup URLs, target types/URLs, current/selected text, widget counters or
   visibility attributes. Keep artifacts bounded (avoid dumping binary/large
   payloads).
+- Never poll `page.screenshot()` for timed capture or diagnostics: in Linux
+  headless Chrome `Page.captureScreenshot` never returns for a background tab
+  ([Chromium 571157133](https://issues.chromium.org/issues/571157133)). Capture
+  frames with CDP `Page.startScreencast` instead, and wrap diagnostic
+  `screenshot()`/`content()` calls in a timeout that skips the write on
+  timeout.
+- Session recording (opt-in `E2E_RECORD=1`) is diagnostic: recording/encoding
+  failures are warnings, never test failures. Record each page target
+  separately (`recordPageVideo` → `page.mp4`, `popup.mp4`, …), dwell key states
+  with `holdKeyFrame(~1s)` so results/counters are visible, and flush a page's
+  recording before closing that page. Windows and popups resize during a test,
+  so frames are encoded at stop onto one canvas sized to the largest frame
+  (a video stream has a fixed frame size) with ffmpeg H.264 limited-range
+  BT.709 — Chrome's native `Page.startScreenRecording` outputs full-range AV1
+  without quality control (washed-out colors, blurry text).
 - Provide an opt-in debug/pause mode that launches a headed browser and keeps
   it open at the end for inspection: print extension ID, URLs and where to look
   (service worker inspect link in `chrome://extensions`, popup right-click →
@@ -228,6 +261,11 @@ paths:
   included), built extension artifacts in the configured path, and network for
   real external dependencies. Missing browser errors should point to the
   browser-install command; incomplete builds should name the missing files.
+- Validate e2e changes with `cd e2e && npm run typecheck` and the affected
+  tests: root `npm run lint`/prettier skips `e2e/` (listed in
+  `.prettierignore`), so the e2e tsconfig is the type gate. Session recording
+  needs `ffmpeg` in `PATH` (Docker image installs it, the CI job ensures it);
+  without it recording is skipped with a warning.
 - Containerize e2e with a pinned official Puppeteer image matching the package
   version: it bundles Chrome for Testing and required system libraries. During
   image build skip the duplicate browser download; run as the image's
@@ -241,6 +279,8 @@ paths:
 - Document networked tests and external endpoints in the e2e README. CI should
   run e2e explicitly (separate command), keep artifacts on failure, and avoid
   retries masking real flakiness; fix flaky waits/selectors instead.
+  `upload-artifact@v4` skips hidden paths by default: uploading the
+  `e2e/.artifacts` directory needs `include-hidden-files: true`.
 
 ## Dependencies and maintainability
 
