@@ -1,8 +1,7 @@
-// cspell:ignore puppeteer Puppeteer chromium Chromium bergamot Bergamot offscreen webworker cdp vitest e2e E2E MiB
+// cspell:ignore puppeteer Puppeteer chromium Chromium bergamot Bergamot offscreen webworker cdp vitest e2e E2E MiB devtools Protocol
 
+import type { Protocol } from 'devtools-protocol';
 import type { CDPSession, Page } from 'puppeteer';
-
-import { waitFor } from './wait';
 
 export type DomNodeDescriptor = {
 	nodeId: number;
@@ -13,25 +12,8 @@ export type DomNodeDescriptor = {
 	hasClosedShadowRoot: boolean;
 };
 
-type CdpDomNode = {
-	nodeId: number;
-	backendNodeId: number;
-	nodeType: number;
-	nodeName: string;
-	localName?: string;
-	attributes?: string[];
-	shadowRootType?: string;
-	children?: CdpDomNode[];
-	shadowRoots?: CdpDomNode[];
-	contentDocument?: CdpDomNode;
-};
-
-type CdpSessionLike = {
-	send(method: string, params?: Record<string, unknown>): Promise<unknown>;
-};
-
 type FlattenedNode = {
-	node: CdpDomNode;
+	node: Protocol.DOM.Node;
 	hasClosedShadowRoot: boolean;
 };
 
@@ -50,7 +32,7 @@ const attributesToRecord = (attributes?: string[]): Record<string, string> => {
 };
 
 const flattenNodes = (
-	node: CdpDomNode,
+	node: Protocol.DOM.Node,
 	result: FlattenedNode[] = [],
 ): FlattenedNode[] => {
 	result.push({
@@ -96,22 +78,21 @@ export class PageDomProbe {
 
 	private getSession(): Promise<CDPSession> {
 		if (this.sessionPromise === null) {
-			this.sessionPromise = this.page.createCDPSession();
+			this.sessionPromise = (async () => {
+				const session = await this.page.createCDPSession();
+				await session.send('DOM.enable');
+				return session;
+			})();
 		}
 		return this.sessionPromise;
 	}
 
-	private async getClient(): Promise<CdpSessionLike> {
-		return (await this.getSession()) as unknown as CdpSessionLike;
-	}
-
 	private async loadNodes(): Promise<DomNodeDescriptor[]> {
-		const client = await this.getClient();
-		await client.send('DOM.enable');
-		const documentResult = (await client.send('DOM.getDocument', {
+		const session = await this.getSession();
+		const documentResult = await session.send('DOM.getDocument', {
 			depth: -1,
 			pierce: true,
-		})) as { root: CdpDomNode };
+		});
 
 		return flattenNodes(documentResult.root).map(toDescriptor);
 	}
@@ -123,61 +104,46 @@ export class PageDomProbe {
 		return nodes.filter(predicate);
 	}
 
-	public waitForNode(
-		predicate: (node: DomNodeDescriptor) => boolean,
-		options: {
-			timeout: number;
-			description: string;
-			interval?: number;
-			onTimeout?: () => string | Promise<string>;
-		},
-	): Promise<DomNodeDescriptor> {
-		return waitFor(
-			async () => (await this.findNodes(predicate))[0] ?? null,
-			options,
-		);
-	}
-
 	public async getTextContent(node: DomNodeDescriptor): Promise<string> {
-		const client = await this.getClient();
-		const resolved = (await client.send('DOM.resolveNode', {
+		const session = await this.getSession();
+		const resolved = await session.send('DOM.resolveNode', {
 			backendNodeId: node.backendNodeId,
-		})) as { object?: { objectId?: string } };
+		});
 
 		const objectId = resolved.object?.objectId;
-		if (!objectId) {
+		if (objectId === undefined) {
 			throw new Error(`Failed to resolve <${node.tagName}> node`);
 		}
 
-		const callResult = (await client.send('Runtime.callFunctionOn', {
+		const callResult = await session.send('Runtime.callFunctionOn', {
 			objectId,
 			functionDeclaration: 'function () { return this.textContent ?? ""; }',
 			returnByValue: true,
-		})) as { result?: { value?: unknown } };
+		});
 
-		return typeof callResult.result?.value === 'string'
+		return typeof callResult.result.value === 'string'
 			? callResult.result.value
 			: '';
 	}
 
 	public async getOuterHTML(node: DomNodeDescriptor): Promise<string> {
-		const client = await this.getClient();
-		const result = (await client.send('DOM.getOuterHTML', {
+		const session = await this.getSession();
+		const result = await session.send('DOM.getOuterHTML', {
 			backendNodeId: node.backendNodeId,
-		})) as { outerHTML?: string };
-		return result.outerHTML ?? '';
+		});
+		return result.outerHTML;
 	}
 
 	public async getCenter(
 		node: DomNodeDescriptor,
 	): Promise<{ x: number; y: number }> {
-		const client = await this.getClient();
-		const boxResult = (await client.send('DOM.getBoxModel', {
+		const session = await this.getSession();
+		const boxResult = await session.send('DOM.getBoxModel', {
 			backendNodeId: node.backendNodeId,
-		})) as { model?: { content?: number[] } };
+		});
 
-		const quad = boxResult.model?.content;
-		if (!quad || quad.length < 8) {
+		const quad = boxResult.model.content;
+		if (quad.length < 8) {
 			throw new Error(`Node <${node.tagName}> has no layout box`);
 		}
 

@@ -1,9 +1,10 @@
-// cspell:ignore puppeteer Puppeteer chromium Chromium bergamot Bergamot offscreen webworker cdp vitest e2e E2E MiB
+// cspell:ignore puppeteer Puppeteer chromium Chromium bergamot Bergamot offscreen webworker cdp vitest e2e E2E MiB sirv
 
-import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import sirv from 'sirv';
 
 const fixturesDirectory = path.resolve(
 	fileURLToPath(new URL('../fixtures/', import.meta.url)),
@@ -14,49 +15,19 @@ export type StaticServer = {
 	close(): Promise<void>;
 };
 
-const contentTypeFor = (filePath: string) => {
-	if (filePath.endsWith('.html')) return 'text/html; charset=utf-8';
-	if (filePath.endsWith('.css')) return 'text/css; charset=utf-8';
-	if (filePath.endsWith('.js') || filePath.endsWith('.mjs')) {
-		return 'text/javascript; charset=utf-8';
-	}
-	if (filePath.endsWith('.json')) return 'application/json; charset=utf-8';
-	if (filePath.endsWith('.svg')) return 'image/svg+xml';
-	return 'application/octet-stream';
-};
-
 /**
- * Serves everything from `fixtures/` over HTTP, so the extension content
- * script is injected into real pages as it would be on the web.
- * `/` maps to `germanPage.html`.
+ * Serves `fixtures/` over HTTP using sirv, so the extension content script is
+ * injected into real pages as it would be on the web. Address specific
+ * fixtures by filename, e.g. `${server.url}germanPage.html`.
  */
 export const startFixtureServer = async (): Promise<StaticServer> => {
-	const server = createServer(async (request, response) => {
-		const requestPath = decodeURIComponent((request.url ?? '/').split('?')[0] ?? '/');
-		const relativePath =
-			requestPath === '/' ? 'germanPage.html' : requestPath.replace(/^\/+/, '');
-		const resolvedPath = path.resolve(fixturesDirectory, relativePath);
+	const serveFixtures = sirv(fixturesDirectory, { dev: true });
 
-		if (
-			resolvedPath !== fixturesDirectory &&
-			!resolvedPath.startsWith(`${fixturesDirectory}${path.sep}`)
-		) {
-			response.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
-			response.end('Forbidden');
-			return;
-		}
-
-		try {
-			const contents = await readFile(resolvedPath);
-			response.writeHead(200, {
-				'content-type': contentTypeFor(resolvedPath),
-				'cache-control': 'no-store',
-			});
-			response.end(contents);
-		} catch {
+	const server = createServer((request, response) => {
+		serveFixtures(request, response, () => {
 			response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
 			response.end('Not found');
-		}
+		});
 	});
 
 	await new Promise<void>((resolve, reject) => {
@@ -81,4 +52,5 @@ export const startFixtureServer = async (): Promise<StaticServer> => {
 			}),
 	};
 };
+
 

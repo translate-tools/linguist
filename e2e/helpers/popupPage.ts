@@ -2,8 +2,6 @@
 
 import type { Browser, Extension, Page, Target } from 'puppeteer';
 
-import { clickElement } from './click';
-
 /**
  * Opens the real extension action popup for the given page (as if the user
  * clicked the toolbar icon).
@@ -61,10 +59,10 @@ export const openActionPopup = async (
 };
 
 export const waitForPopupReady = async (popup: Page) => {
-	await popup.waitForFunction(
-		() => document.querySelector('.PageTranslator-TranslateButton') !== null,
-		{ timeout: 20_000 },
-	);
+	await popup
+		.locator('.PageTranslator-TranslateButton')
+		.setTimeout(20_000)
+		.waitHandle();
 };
 
 /**
@@ -107,14 +105,8 @@ export const readPageTranslatorCounters = async (
 	});
 
 export const clickTranslatePageButton = async (popup: Page) => {
-	const buttonHandle = await popup.waitForFunction(
-		() => document.querySelector('.PageTranslator-TranslateButton'),
-		{ timeout: 10_000 },
-	);
-
-	const button = buttonHandle.asElement();
-	if (button === null) {
-		throw new Error('Could not find the "Translate page" button in the popup.');
-	}
-	await clickElement(button, '"Translate page" button');
+	await popup
+		.locator('.PageTranslator-TranslateButton')
+		.setTimeout(10_000)
+		.click();
 };

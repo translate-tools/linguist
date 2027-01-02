@@ -1,7 +1,7 @@
 // cspell:ignore puppeteer Puppeteer chromium Chromium bergamot Bergamot offscreen webworker cdp vitest e2e E2E MiB
 
 import type { Page } from 'puppeteer';
-import { describe, expect, onTestFinished, test } from 'vitest';
+import { describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { writeFailureArtifacts } from '../../helpers/artifacts';
 import {
@@ -15,7 +15,7 @@ import {
 	waitForContentScriptReady,
 	waitForContentScriptRealm,
 } from '../../helpers/fixturePage';
-import { ExtensionLogCollector, type LogEntry } from '../../helpers/logs';
+import { ExtensionLogCollector } from '../../helpers/logs';
 import {
 	BERGAMOT_TRANSLATOR,
 	configureTranslatorInOptions,
@@ -29,7 +29,6 @@ import {
 } from '../../helpers/popupPage';
 import { installTestExtension } from '../../helpers/session';
 import { startFixtureServer } from '../../helpers/staticServer';
-import { waitFor } from '../../helpers/wait';
 
 // Issue #623: Chromium Bergamot translation exceeds the runtime message limit
 const OVERSIZED_MESSAGE_PATTERN = /exceeded maximum allowed size of 64\s*MiB/i;
@@ -149,19 +148,27 @@ describe('Page translator', () => {
 
 			await clickTranslatePageButton(openedPopup);
 
-			const errorEntry: LogEntry = await collector.waitForEntry(
-				(entry) => OVERSIZED_MESSAGE_PATTERN.test(entry.text),
-				{
-					timeout: MODEL_DOWNLOAD_TIMEOUT_MS,
-					description: 'oversized runtime message error in extension console',
-					onTimeout: collectDiagnostics,
-					failFast: (entry) =>
+			const errorEntry = await vi.waitUntil(
+				() => {
+					const entry = collector.findEntry((candidate) =>
+						OVERSIZED_MESSAGE_PATTERN.test(candidate.text),
+					);
+					if (entry !== null) return entry;
+
+					const modelFetchFailure = collector.findEntry((candidate) =>
 						/(Could not fetch .* model|No model for '|bergamot\.s3\.amazonaws\.com)/i.test(
-							entry.text,
+							candidate.text,
 						),
-					failFastMessage:
-						'Model loading failed before the messaging error appeared.',
+					);
+					if (modelFetchFailure !== null) {
+						throw new Error(
+							'Model loading failed before the messaging error appeared.',
+						);
+					}
+
+					return undefined;
 				},
+				{ timeout: MODEL_DOWNLOAD_TIMEOUT_MS, interval: 250 },
 			);
 
 			console.log(
@@ -173,16 +180,12 @@ describe('Page translator', () => {
 			expect(errorEntry.text).toMatch(OVERSIZED_MESSAGE_PATTERN);
 			expect(errorEntry.text).toMatch(/64\s*MiB/);
 
-			const counters = await waitFor(
+			const counters = await vi.waitUntil(
 				async () => {
 					const value = await readPageTranslatorCounters(openedPopup);
-					return (value['Pending'] ?? 0) > 0 ? value : null;
+					return (value['Pending'] ?? 0) > 0 ? value : undefined;
 				},
-				{
-					timeout: 15_000,
-					description: 'popup Pending counter to become greater than zero',
-					onTimeout: collectDiagnostics,
-				},
+				{ timeout: 15_000, interval: 100 },
 			);
 
 			expect(counters['Translated'] ?? 0).toBe(0);
@@ -192,11 +195,15 @@ describe('Page translator', () => {
 			const originalSnippet = originalPageText.trim().slice(0, 60);
 			expect(pageTextAfter).toContain(originalSnippet);
 		} catch (error) {
+			const diagnostics = await collectDiagnostics();
 			await writeFailureArtifacts({
 				name: 'page-translator-bergamot-error',
-				logsText: await collectDiagnostics(),
+				logsText: diagnostics,
 				pages: { options: optionsPage, popup: popupPage, page: testPage },
 			});
+			if (error instanceof Error) {
+				error.message = `${error.message}\n\n${diagnostics}`;
+			}
 			throw error;
 		}
 	});

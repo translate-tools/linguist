@@ -19,6 +19,6 @@ export const installTestExtension = async (
 	logs: ExtensionLogCollector = new ExtensionLogCollector(),
 ): Promise<InstalledTestExtension> => {
 	const extension = await browser.installExtension(extensionPath);
-	await attachExtensionLogs(browser, extension, logs);
+	await attachExtensionLogs(browser, logs);
 	return { extension, logs };
 };

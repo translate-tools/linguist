@@ -3,7 +3,6 @@
 import type { Extension, Page } from 'puppeteer';
 
 import { clickElement } from './click';
-import { waitFor } from './wait';
 
 export const TRANSLATOR_MODULE_OPTION_TITLE = 'Translation module';
 
@@ -153,23 +152,14 @@ export const configureTranslatorInOptions = async (
 		await waitForTriggerLabel(10_000);
 	}
 
-	const saveButtonHandle = await optionsPage.waitForFunction(
-		() =>
-			Array.from(document.querySelectorAll('button')).find(
-				(element) => (element.textContent ?? '').trim() === 'Save changes',
-			) ?? null,
-		{ timeout: 10_000 },
-	);
+	await optionsPage
+		.locator('::-p-text-normalized(Save changes)')
+		.setTimeout(10_000)
+		.click();
 
-	const saveButton = saveButtonHandle.asElement();
-	if (saveButton === null) {
-		throw new Error('Could not find the "Save changes" button.');
-	}
-	await clickElement(saveButton, '"Save changes" button');
-
-	await waitFor(
-		() =>
-			optionsPage.evaluate(async (translatorId: string) => {
+	await optionsPage.waitForFunction(
+		async (translatorId: string) => {
+			try {
 				const extensionGlobal = globalThis as unknown as {
 					chrome?: {
 						storage?: {
@@ -187,10 +177,11 @@ export const configureTranslatorInOptions = async (
 					| { translatorModule?: string }
 					| undefined;
 				return config?.translatorModule === translatorId;
-			}, translator.id),
-		{
-			timeout: 15_000,
-			description: `config translatorModule to be saved as "${translator.id}"`,
+			} catch {
+				return false;
+			}
 		},
+		{ timeout: 15_000 },
+		translator.id,
 	);
 };

@@ -1,8 +1,7 @@
 // cspell:ignore puppeteer Puppeteer chromium Chromium bergamot Bergamot offscreen webworker cdp vitest e2e E2E MiB
 
 import type { Extension, Page } from 'puppeteer';
-
-import { waitFor } from './wait';
+import { vi } from 'vitest';
 
 export const readPageText = (page: Page) =>
 	page.evaluate(() => document.body.innerText);
@@ -12,17 +11,14 @@ export const waitForContentScriptRealm = async (
 	extension: Extension,
 	timeout = 15_000,
 ) => {
-	await waitFor(
+	await vi.waitUntil(
 		() =>
 			page.extensionRealms().some((realm) => {
 				const realmExtension = realm.extension();
 				if (realmExtension) return realmExtension.id === extension.id;
 				return realm.origin === `chrome-extension://${extension.id}`;
 			}),
-		{
-			timeout,
-			description: 'extension content script realm to appear in the page',
-		},
+		{ timeout, interval: 100 },
 	);
 };
 
@@ -35,39 +31,36 @@ export const waitForContentScriptReady = async (
 	pageUrl: string,
 	timeout = 15_000,
 ) => {
-	await waitFor(
-		() =>
-			extensionPage.evaluate(async (targetUrl: string) => {
-				const extensionGlobal = globalThis as unknown as {
-					chrome?: {
-						tabs?: {
-							query(
-								query: Record<string, unknown>,
-							): Promise<{ id?: number; url?: string }[]>;
-							sendMessage(tabId: number, message: unknown): Promise<unknown>;
-						};
+	await extensionPage.waitForFunction(
+		async (targetUrl: string) => {
+			const extensionGlobal = globalThis as unknown as {
+				chrome?: {
+					tabs?: {
+						query(
+							query: Record<string, unknown>,
+						): Promise<{ id?: number; url?: string }[]>;
+						sendMessage(tabId: number, message: unknown): Promise<unknown>;
 					};
 				};
+			};
 
-				const tabs = await extensionGlobal.chrome?.tabs?.query({});
-				if (!tabs) return false;
+			const tabs = await extensionGlobal.chrome?.tabs?.query({});
+			if (!tabs) return false;
 
-				const tab = tabs.find((item) => item.url === targetUrl);
-				if (!tab || tab.id === undefined) return false;
+			const tab = tabs.find((item) => item.url === targetUrl);
+			if (!tab || tab.id === undefined) return false;
 
-				try {
-					const response = await extensionGlobal.chrome?.tabs?.sendMessage(tab.id, {
-						action: 'ping',
-					});
-					return response === 'pong';
-				} catch {
-					return false;
-				}
-			}, pageUrl),
-		{
-			timeout,
-			description: 'content script to respond to ping on the test page',
+			try {
+				const response = await extensionGlobal.chrome?.tabs?.sendMessage(tab.id, {
+					action: 'ping',
+				});
+				return response === 'pong';
+			} catch {
+				return false;
+			}
 		},
+		{ timeout },
+		pageUrl,
 	);
 };
 

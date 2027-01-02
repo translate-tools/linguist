@@ -12,7 +12,9 @@
 	},
 	"devDependencies": {
 		"@types/node": "^24.0.15",
+		"devtools-protocol": "0.0.1756183",
 		"puppeteer": "^26.3.0",
+		"sirv": "^3.0.2",
 		"typescript": "^6.0.3",
 		"vitest": "^3.2.4"
 	}

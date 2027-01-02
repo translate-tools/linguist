@@ -1,7 +1,7 @@
 // cspell:ignore puppeteer Puppeteer chromium Chromium bergamot Bergamot offscreen webworker cdp vitest e2e E2E MiB
 
 import type { Page } from 'puppeteer';
-import { describe, expect, onTestFinished, test } from 'vitest';
+import { describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { writeFailureArtifacts } from '../../helpers/artifacts';
 import {
@@ -19,7 +19,6 @@ import { ExtensionLogCollector } from '../../helpers/logs';
 import { installTestExtension } from '../../helpers/session';
 import { PageDomProbe } from '../../helpers/shadowDom';
 import { startFixtureServer } from '../../helpers/staticServer';
-import { waitFor } from '../../helpers/wait';
 
 const TRANSLATE_BUTTON_CLASS = 'TextTranslatorPopup-TranslateButton';
 const TRANSLATION_BODY_CLASS = 'TextTranslator-Body';
@@ -115,11 +114,11 @@ describe('Select translator', () => {
 
 			// The content script starts the select translator by creating a closed
 			// shadow root, which is the readiness signal before it is interacted with
-			await probe.waitForNode((node) => node.hasClosedShadowRoot, {
-				timeout: 15_000,
-				description: 'content script shadow DOM root for the select translator',
-				onTimeout: collectDiagnostics,
-			});
+			await vi.waitUntil(
+				async () =>
+					(await probe.findNodes((node) => node.hasClosedShadowRoot))[0],
+				{ timeout: 15_000, interval: 100 },
+			);
 
 			await page.bringToFront();
 
@@ -127,18 +126,19 @@ describe('Select translator', () => {
 			selectedText = selection;
 			expect(selection.trim().length).toBeGreaterThan(0);
 
-			const translateButton = await probe.waitForNode(
-				(node) => (node.attributes.class ?? '').includes(TRANSLATE_BUTTON_CLASS),
-				{
-					timeout: 5_000,
-					description: 'on-page translate button after text selection',
-					onTimeout: collectDiagnostics,
-				},
+			const translateButton = await vi.waitUntil(
+				async () =>
+					(
+						await probe.findNodes((node) =>
+							(node.attributes.class ?? '').includes(TRANSLATE_BUTTON_CLASS),
+						)
+					)[0],
+				{ timeout: 5_000, interval: 100 },
 			);
 
 			await probe.clickNode(page, translateButton);
 
-			const translated = await waitFor(
+			const translated = await vi.waitUntil(
 				async () => {
 					const bodies = await probe.findNodes(
 						(node) =>
@@ -152,13 +152,9 @@ describe('Select translator', () => {
 						}
 					}
 
-					return null;
+					return undefined;
 				},
-				{
-					timeout: 20_000,
-					description: 'translated text to appear in the on-page popup',
-					onTimeout: collectDiagnostics,
-				},
+				{ timeout: 20_000, interval: 100 },
 			);
 
 			translatedText = translated;
@@ -169,25 +165,25 @@ describe('Select translator', () => {
 
 			await page.keyboard.press('Escape');
 
-			await waitFor(
+			await vi.waitUntil(
 				async () => {
 					const remainingNodes = await probe.findNodes((node) =>
 						(node.attributes.class ?? '').includes(TEXT_TRANSLATOR_CLASS),
 					);
 					return remainingNodes.length === 0;
 				},
-				{
-					timeout: 5_000,
-					description: 'on-page translation popup to close after pressing Escape',
-					onTimeout: collectDiagnostics,
-				},
+				{ timeout: 5_000, interval: 100 },
 			);
 		} catch (error) {
+			const diagnostics = await collectDiagnostics();
 			await writeFailureArtifacts({
 				name: 'select-translator-text-selection',
-				logsText: await collectDiagnostics(),
+				logsText: diagnostics,
 				pages: { page: testPage },
 			});
+			if (error instanceof Error) {
+				error.message = `${error.message}\n\n${diagnostics}`;
+			}
 			throw error;
 		}
 	});

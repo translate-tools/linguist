@@ -21,8 +21,14 @@ its workaround relies on an undocumented environment variable and raw CDP.
   becomes the popup's active tab, exactly like a real click;
 - the real popup target can be obtained with `browser.waitForTarget()` and
   `target.asPage()`, including `console` and `exception` events;
-- the extension service worker (`target.worker()`) exposes `console`, `exception`
-  events and its CDP session, so background-side errors are captured too.
+- the extension service worker (`target.worker()`) exposes `console` and
+  `exception` events, so background-side errors are captured too.
+
+Waits and retries come from Puppeteer (`Locator`, `waitForFunction`,
+`waitForTarget`) and Vitest (`vi.waitUntil`, `vi.waitFor`, `expect.poll`); the
+fixtures are served by [`sirv`](https://www.npmjs.com/package/sirv); closed
+shadow DOM inspection uses Puppeteer's CDP session with
+[`devtools-protocol`](https://www.npmjs.com/package/devtools-protocol) types.
 
 Requires Chrome for Testing 149+ (Puppeteer 26.2+ bundles Chrome 160).
 
@@ -38,15 +44,14 @@ e2e/
 ├── helpers/                      # reusable drivers; no test assertions here
 │   ├── browser.ts                # launch browser, extension build checks, pause/close
 │   ├── session.ts                # install extension + log collector wiring
-│   ├── logs.ts                   # console/exception collection from all contexts
+│   ├── logs.ts                   # page/worker console + exception collection (Puppeteer events)
 │   ├── optionsPage.ts            # options page UI driver (select translator, save)
 │   ├── popupPage.ts              # extension action popup driver
 │   ├── fixturePage.ts            # fixture pages, content-script readiness, selection
 │   ├── shadowDom.ts              # CDP DOM access to closed shadow roots
-│   ├── click.ts                  # pointer click with DOM fallback + diagnostics
-│   ├── staticServer.ts           # local HTTP server for fixtures/
-│   ├── artifacts.ts              # failure diagnostics writer
-│   └── wait.ts                   # polling helper
+│   ├── click.ts                  # app-specific select-menu click fallback
+│   ├── staticServer.ts           # sirv-based HTTP server for fixtures/
+│   └── artifacts.ts              # failure diagnostics writer
 ├── fixtures/                     # real HTML pages served over HTTP
 │   ├── germanPage.html
 │   └── textSelectionPage.html
@@ -70,7 +75,7 @@ e2e/
 - Run a subset with `npm test -- tests/page-translator` (or `npx vitest run
   tests/select-translator` inside `e2e/`).
 - Fixtures are plain files in `fixtures/`; `startFixtureServer()` serves the whole
-  directory over HTTP.
+  directory over HTTP (address files explicitly, e.g. `${server.url}page.html`).
 
 ## What is tested
 
@@ -86,8 +91,7 @@ Reproduces [translate-tools/linguist#623](https://github.com/translate-tools/lin
 4. `extension.triggerAction(page)` opens the real extension popup.
 5. "Translate page" is clicked in the popup.
 6. Console messages and uncaught exceptions are collected from the popup, the
-   extension service worker, offscreen documents and the page. On the buggy build
-   the service worker logs
+   extension service worker and the page. On the buggy build the service worker logs
    `TypeError: Error in invocation of runtime.sendMessage(...): Message exceeded
    maximum allowed size of 64MiB.`, the popup "Pending" counter stays above zero
    and the page stays untranslated.
