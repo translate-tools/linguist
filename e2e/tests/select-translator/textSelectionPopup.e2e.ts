@@ -19,10 +19,12 @@ import { ExtensionLogCollector } from '../../helpers/logs';
 import { installTestExtension } from '../../helpers/session';
 import { PageDomProbe } from '../../helpers/shadowDom';
 import { startFixtureServer } from '../../helpers/staticServer';
+import { holdKeyFrame, recordPageVideo } from '../../helpers/video';
 
 const TRANSLATE_BUTTON_CLASS = 'TextTranslatorPopup-TranslateButton';
 const TRANSLATION_BODY_CLASS = 'TextTranslator-Body';
 const TEXT_TRANSLATOR_CLASS = 'TextTranslator';
+const ARTIFACT_NAME = 'select-translator-text-selection';
 
 describe('Select translator', () => {
 	test('translates selected text on page and closes popup with Escape', async () => {
@@ -105,6 +107,7 @@ describe('Select translator', () => {
 			const page = await browser.newPage();
 			testPage = page;
 			collector.attachPage(page, 'page');
+			await recordPageVideo(page, { name: ARTIFACT_NAME, fileName: 'page.mp4' });
 			await page.goto(pageUrl, { waitUntil: 'load' });
 			await waitForContentScriptRealm(page, extension);
 
@@ -136,6 +139,8 @@ describe('Select translator', () => {
 				{ timeout: 5_000, interval: 100 },
 			);
 
+			// Keep the selection and translate button on screen for the recording
+			await holdKeyFrame(500);
 			await probe.clickNode(page, translateButton);
 
 			const translated = await vi.waitUntil(
@@ -163,6 +168,9 @@ describe('Select translator', () => {
 			);
 			expect(translated).not.toBe(selection.trim());
 
+			// Keep the translated text on screen long enough to be visible on video
+			await holdKeyFrame(1_000);
+
 			await page.keyboard.press('Escape');
 
 			await vi.waitUntil(
@@ -174,10 +182,13 @@ describe('Select translator', () => {
 				},
 				{ timeout: 5_000, interval: 100 },
 			);
+
+			// Keep the closed-popup state on screen for the recording
+			await holdKeyFrame(300);
 		} catch (error) {
 			const diagnostics = await collectDiagnostics();
 			await writeFailureArtifacts({
-				name: 'select-translator-text-selection',
+				name: ARTIFACT_NAME,
 				logsText: diagnostics,
 				pages: { page: testPage },
 			});

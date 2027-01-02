@@ -51,6 +51,7 @@ e2e/
 │   ├── shadowDom.ts              # CDP DOM access to closed shadow roots
 │   ├── click.ts                  # app-specific select-menu click fallback
 │   ├── staticServer.ts           # sirv-based HTTP server for fixtures/
+│   ├── video.ts                  # opt-in mp4 recording of tested pages + key-frame dwell
 │   └── artifacts.ts              # failure diagnostics writer
 ├── fixtures/                     # real HTML pages served over HTTP
 │   ├── germanPage.html
@@ -155,8 +156,9 @@ The `e2e` job in [`.github/workflows/tests.yml`](../.github/workflows/tests.yml)
 installs dependencies, builds the extension for the `chromium` target (reusing
 the cached Bergamot third-party build), then runs `npm test` in this directory
 with `E2E_NO_SANDBOX=1` since GitHub-hosted Ubuntu restricts unprivileged user
-namespaces. Failure diagnostics from `e2e/.artifacts/` are uploaded as the
-`e2e-artifacts` artifact on every run.
+namespaces, and `E2E_RECORD=1` to record session videos. Session videos and
+failure diagnostics from `e2e/.artifacts/` are uploaded as the `e2e-artifacts`
+artifact on every run.
 
 ## Environment variables
 
@@ -167,8 +169,20 @@ namespaces. Failure diagnostics from `e2e/.artifacts/` are uploaded as the
 | `E2E_NO_SANDBOX`      | unset              | Set to `1` to launch Chrome with `--no-sandbox` (containers)   |
 | `E2E_HEADED`          | unset              | Set to `1` to launch Chrome with a visible window for debugging|
 | `E2E_PAUSE`           | unset              | Set to `1` to launch headed and wait for Enter before closing the browser after the test|
+| `E2E_RECORD`          | unset              | Set to `1` to record mp4 video of tested pages to `e2e/.artifacts/<test-name>/` |
 
 ## Failure artifacts
 
 On failure the test writes the collected console log plus page HTML and
 screenshots to `e2e/.artifacts/<test-name>/` (ignored by git).
+
+## Session recording
+
+Set `E2E_RECORD=1` to record an mp4 video for every page target a test drives
+(`page.mp4`, `popup.mp4`, …) into `e2e/.artifacts/<test-name>/`, next to the
+failure artifacts. Recordings use Puppeteer's
+[`page.record()`](https://pptr.dev/api/puppeteer.page.record) (Chrome for Testing
+153+, no ffmpeg required) and are kept for passing runs too. Tests hold key
+states (selection, translated text, counters) for a moment with `holdKeyFrame`
+so they stay visible in the video. The CI `e2e` job sets `E2E_RECORD=1`; videos
+are uploaded as part of the `e2e-artifacts` artifact.

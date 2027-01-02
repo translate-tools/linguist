@@ -29,12 +29,15 @@ import {
 } from '../../helpers/popupPage';
 import { installTestExtension } from '../../helpers/session';
 import { startFixtureServer } from '../../helpers/staticServer';
+import { holdKeyFrame, recordPageVideo } from '../../helpers/video';
 
 // Issue #623: Chromium Bergamot translation exceeds the runtime message limit
 const OVERSIZED_MESSAGE_PATTERN = /exceeded maximum allowed size of 64\s*MiB/i;
 
 // The first run downloads the German -> English Bergamot model (~23 MB)
 const MODEL_DOWNLOAD_TIMEOUT_MS = 240_000;
+
+const ARTIFACT_NAME = 'page-translator-bergamot-error';
 
 describe('Page translator', () => {
 	test('reproduces #623: Bergamot error and untranslated page', async () => {
@@ -123,15 +126,22 @@ describe('Page translator', () => {
 			const setupPage = await browser.newPage();
 			optionsPage = setupPage;
 			collector.attachPage(setupPage, 'options');
+			const optionsRecording = await recordPageVideo(setupPage, {
+				name: ARTIFACT_NAME,
+				fileName: 'options.mp4',
+			});
 			await configureTranslatorInOptions(setupPage, extension, BERGAMOT_TRANSLATOR);
 
 			const page = await browser.newPage();
 			testPage = page;
 			collector.attachPage(page, 'page');
+			await recordPageVideo(page, { name: ARTIFACT_NAME, fileName: 'page.mp4' });
 			await page.goto(pageUrl, { waitUntil: 'load' });
 			await waitForContentScriptRealm(page, extension);
 			await waitForContentScriptReady(setupPage, page.url());
 
+			// Flush the options page recording before closing the page
+			await optionsRecording?.stop();
 			await setupPage.close();
 			optionsPage = null;
 			await page.bringToFront();
@@ -141,10 +151,17 @@ describe('Page translator', () => {
 			const openedPopup = await openActionPopup(browser, extension, page);
 			popupPage = openedPopup;
 			collector.attachPage(openedPopup, 'popup');
+			await recordPageVideo(openedPopup, {
+				name: ARTIFACT_NAME,
+				fileName: 'popup.mp4',
+			});
 			await waitForPopupReady(openedPopup);
 
 			const languageLabels = await readPageTranslatorLanguageLabels(openedPopup);
 			expect(languageLabels).toEqual(['German', 'English']);
+
+			// Keep the popup with language labels on screen for the recording
+			await holdKeyFrame(500);
 
 			await clickTranslatePageButton(openedPopup);
 
@@ -194,10 +211,13 @@ describe('Page translator', () => {
 			const pageTextAfter = await readPageText(page);
 			const originalSnippet = originalPageText.trim().slice(0, 60);
 			expect(pageTextAfter).toContain(originalSnippet);
+
+			// Keep the error state (counters, untranslated page) on screen for video
+			await holdKeyFrame(1_000);
 		} catch (error) {
 			const diagnostics = await collectDiagnostics();
 			await writeFailureArtifacts({
-				name: 'page-translator-bergamot-error',
+				name: ARTIFACT_NAME,
 				logsText: diagnostics,
 				pages: { options: optionsPage, popup: popupPage, page: testPage },
 			});

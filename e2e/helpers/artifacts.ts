@@ -8,6 +8,11 @@ import type { Page } from 'puppeteer';
 
 const artifactsRoot = fileURLToPath(new URL('../.artifacts/', import.meta.url));
 
+/**
+ * Directory for artifacts of a test: `e2e/.artifacts/<name>/`
+ */
+export const resolveArtifactDirectory = (name: string) => path.join(artifactsRoot, name);
+
 export type ArtifactOptions = {
 	name: string;
 	logsText: string;
@@ -23,7 +28,7 @@ export const writeFailureArtifacts = async ({
 	logsText,
 	pages = {},
 }: ArtifactOptions) => {
-	const directory = path.join(artifactsRoot, name);
+	const directory = resolveArtifactDirectory(name);
 
 	try {
 		await mkdir(directory, { recursive: true });

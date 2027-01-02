@@ -117,6 +117,8 @@ jobs:
         env:
           # GitHub-hosted Ubuntu restricts unprivileged user namespaces, so Chrome sandbox is unavailable
           E2E_NO_SANDBOX: '1'
+          # Record mp4 video of tested pages; uploaded with e2e-artifacts
+          E2E_RECORD: '1'
         run: npm test
 
       - name: Archive e2e artifacts
