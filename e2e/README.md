@@ -94,9 +94,13 @@ e2e/
   surface per file).
 - Each test file launches its own browser and installs the extension into a fresh
   profile. Tests inside a file may share the browser via a file-level setup, but
-  should open their own tabs/fixture pages. Files are run sequentially by default
-  (`fileParallelism: false`) because they use real network and browsers; enable it
-  only when your CI can afford parallel Chrome instances.
+  should open their own tabs/fixture pages. Files are independent and run in
+  parallel — one Chrome instance per worker — up to `maxWorkers`, which defaults
+  to half of the available cores (max 4) and can be tuned with `E2E_WORKERS`.
+  Keep files free of shared state outside their own browser profile (fixture
+  server ports, artifact directories and extension profiles are per test), and
+  set `E2E_WORKERS=1` when a run must be sequential (debugging with
+  `E2E_PAUSE=1`, CPU-limited machines).
 - Run a subset with `npm test -- tests/page-translator` (or `npx vitest run
   tests/select-translator` inside `e2e/`).
 - Fixtures are plain files in `fixtures/`; `startFixtureServer()` serves the whole
@@ -220,6 +224,12 @@ npm test
 `npm install` downloads Chrome for Testing for Puppeteer. If install scripts are
 blocked by your package manager, run `npx puppeteer browsers install chrome`.
 
+Test files run in parallel: each worker owns a Chrome instance, so a run takes
+about as long as the slowest file. Tune it with `E2E_WORKERS` (for example
+`E2E_WORKERS=1 npm test` for a sequential run, or a higher value on a machine
+with more cores and a fast connection). All tests hit the real translation
+services, so raising it too far trades wall-clock time for rate-limit failures.
+
 ## Run in Docker
 
 ```bash
@@ -237,9 +247,10 @@ The `e2e` job in [`.github/workflows/tests.yml`](../.github/workflows/tests.yml)
 installs dependencies, builds the extension for the `chromium` target (reusing
 the cached Bergamot third-party build), then runs `npm test` in this directory
 with `E2E_NO_SANDBOX=1` since GitHub-hosted Ubuntu restricts unprivileged user
-namespaces, and `E2E_RECORD=1` to record session videos. Session videos and
-failure diagnostics from `e2e/.artifacts/` are uploaded as the `e2e-artifacts`
-artifact on every run.
+namespaces, `E2E_RECORD=1` to record session videos, and `E2E_WORKERS=4` to run
+four test files in parallel on the 4-core runner. Session videos and failure
+diagnostics from `e2e/.artifacts/` are uploaded as the `e2e-artifacts` artifact
+on every run.
 
 ## Environment variables
 
@@ -251,6 +262,7 @@ artifact on every run.
 | `E2E_HEADED`          | unset              | Set to `1` to launch Chrome with a visible window for debugging|
 | `E2E_PAUSE`           | unset              | Set to `1` to launch headed and wait for Enter before closing the browser after the test|
 | `E2E_RECORD`          | unset              | Set to `1` to record mp4 video of tested pages to `e2e/.artifacts/<test-name>/` |
+| `E2E_WORKERS`         | half of the cores, max 4 | Number of test files run in parallel; each worker launches its own Chrome with a fresh extension profile |
 
 ## Failure artifacts
 

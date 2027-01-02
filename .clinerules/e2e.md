@@ -231,9 +231,11 @@ paths:
 - Do not assume a cached handle/page stays usable after navigation, re-render or
   popup focus changes. Re-resolve or check connectivity.
 - Tests that use external network services/models are slower and may rate-limit:
-  run files sequentially by default; only parallelize when the environment can
-  support multiple browser instances and external calls. Keep e2e out of the
-  default unit-test command; provide explicit scripts/filters for subsets.
+  test files run in parallel by default, capped by `maxWorkers` (default: half the
+  cores, max 4) and tunable with `E2E_WORKERS`. Each worker launches its own
+  browser with a fresh extension profile, so files must not share state outside
+  their own profile/artifacts. Keep e2e out of the default unit-test command;
+  provide explicit scripts/filters for subsets.
 - Use environment variables for machine-specific inputs: extension build path,
   optional page URL override, headed/debug/pause mode, sandbox flags. Validate
   extension build contents up front (manifest, background script, third-party

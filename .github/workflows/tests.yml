@@ -122,6 +122,8 @@ jobs:
           E2E_NO_SANDBOX: '1'
           # Record mp4 video of tested pages; uploaded with e2e-artifacts
           E2E_RECORD: '1'
+          # Test files run in parallel, one Chrome instance per worker
+          E2E_WORKERS: '4'
         run: npm test
 
       - name: Archive e2e artifacts
