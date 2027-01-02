@@ -130,46 +130,51 @@ describe('Page translator', () => {
 			);
 
 			// Wait until the preference is persisted to the extension IndexedDB
-			await popup.waitForFunction(
-				async (site: string) => {
-					const db = await new Promise<IDBDatabase>((resolve, reject) => {
-						const request = indexedDB.open('autoTranslation', 1);
-						request.onerror = () => reject(request.error);
-						request.onsuccess = () => resolve(request.result);
-					});
-
+			await vi.waitUntil(
+				async () => {
 					try {
-						const value = await new Promise<{
-							enableAutoTranslate?: boolean;
-							autoTranslateLanguages?: string[];
-							autoTranslateIgnoreLanguages?: string[];
-						} | null>((resolve, reject) => {
-							const transaction = db.transaction(
-								'sitePreferences',
-								'readonly',
-							);
-							const request = transaction
-								.objectStore('sitePreferences')
-								.get(site);
-							request.onerror = () => reject(request.error);
-							request.onsuccess = () =>
-								resolve((request.result as never) ?? null);
-						});
+						return await popup.evaluate(async (site: string) => {
+							const db = await new Promise<IDBDatabase>((resolve, reject) => {
+								const request = indexedDB.open('autoTranslation', 1);
+								request.onerror = () => reject(request.error);
+								request.onsuccess = () => resolve(request.result);
+							});
 
-						if (!value) return false;
-						return (
-							value.enableAutoTranslate === true &&
-							(value.autoTranslateLanguages ?? []).length === 0 &&
-							(value.autoTranslateIgnoreLanguages ?? []).length === 0
-						);
+							try {
+								const value = await new Promise<{
+									enableAutoTranslate?: boolean;
+									autoTranslateLanguages?: string[];
+									autoTranslateIgnoreLanguages?: string[];
+								} | null>((resolve, reject) => {
+									const transaction = db.transaction(
+										'sitePreferences',
+										'readonly',
+									);
+									const request = transaction
+										.objectStore('sitePreferences')
+										.get(site);
+									request.onerror = () => reject(request.error);
+									request.onsuccess = () =>
+										resolve((request.result as never) ?? null);
+								});
+
+								if (!value) return false;
+								return (
+									value.enableAutoTranslate === true &&
+									(value.autoTranslateLanguages ?? []).length === 0 &&
+									(value.autoTranslateIgnoreLanguages ?? []).length === 0
+								);
+							} catch {
+								return false;
+							} finally {
+								db.close();
+							}
+						}, hostname);
 					} catch {
 						return false;
-					} finally {
-						db.close();
 					}
 				},
-				{ timeout: 10_000 },
-				hostname,
+				{ timeout: 10_000, interval: 250 },
 			);
 			await holdKeyFrame(500);
 

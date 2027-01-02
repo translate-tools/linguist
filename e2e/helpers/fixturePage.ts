@@ -3,6 +3,11 @@
 import type { Extension, Page } from 'puppeteer';
 import { vi } from 'vitest';
 
+import { withTimeout } from './withTimeout';
+
+// One ping attempt that never settles must not eat the whole readiness timeout
+const PING_ATTEMPT_TIMEOUT_MS = 5_000;
+
 export const readPageText = (page: Page) =>
 	page.evaluate(() => document.body.innerText);
 
@@ -25,43 +30,89 @@ export const waitForContentScriptRealm = async (
 /**
  * Pings the content script from an extension page to wait until it has
  * registered its message handlers.
+ *
+ * The ping is retried from Node, not with `extensionPage.waitForFunction`, which
+ * polls with `requestAnimationFrame` by default (Puppeteer `RAFPoller`): it
+ * evaluates the predicate once and retries only on animation frames, and those
+ * are paused in background tabs. The extension page that sends the ping is
+ * usually in the background while the fixture page is the active tab, so a
+ * single failed evaluation would never be retried and the wait could only end
+ * with a timeout.
  */
 export const waitForContentScriptReady = async (
 	extensionPage: Page,
 	pageUrl: string,
 	timeout = 15_000,
 ) => {
-	await extensionPage.waitForFunction(
-		async (targetUrl: string) => {
-			const extensionGlobal = globalThis as unknown as {
-				chrome?: {
-					tabs?: {
-						query(
-							query: Record<string, unknown>,
-						): Promise<{ id?: number; url?: string }[]>;
-						sendMessage(tabId: number, message: unknown): Promise<unknown>;
-					};
-				};
-			};
+	let lastAttempt = 'no ping attempt has completed';
 
-			const tabs = await extensionGlobal.chrome?.tabs?.query({});
-			if (!tabs) return false;
+	try {
+		await vi.waitUntil(
+			async () => {
+				lastAttempt = await withTimeout(
+					extensionPage
+						.evaluate(async (targetUrl: string) => {
+							const extensionGlobal = globalThis as unknown as {
+								chrome?: {
+									tabs?: {
+										query(
+											query: Record<string, unknown>,
+										): Promise<{ id?: number; url?: string }[]>;
+										sendMessage(
+											tabId: number,
+											message: unknown,
+										): Promise<unknown>;
+									};
+								};
+							};
 
-			const tab = tabs.find((item) => item.url === targetUrl);
-			if (!tab || tab.id === undefined) return false;
+							const tabs = await extensionGlobal.chrome?.tabs?.query({});
+							if (!tabs) return 'chrome.tabs is not available on the page';
 
-			try {
-				const response = await extensionGlobal.chrome?.tabs?.sendMessage(tab.id, {
-					action: 'ping',
-				});
-				return response === 'pong';
-			} catch {
-				return false;
-			}
-		},
-		{ timeout },
-		pageUrl,
-	);
+							const tab = tabs.find((item) => item.url === targetUrl);
+							if (!tab || tab.id === undefined) {
+								return `tab "${targetUrl}" is not found among ${tabs
+									.map((item) => `"${item.url}"`)
+									.join(', ')}`;
+							}
+
+							try {
+								const response = await extensionGlobal.chrome?.tabs?.sendMessage(
+									tab.id,
+									{ action: 'ping' },
+								);
+								return response === 'pong'
+									? 'pong'
+									: `unexpected ping response: ${String(response)}`;
+							} catch (error) {
+								return `ping failed: ${String(error)}`;
+							}
+						}, pageUrl)
+						.catch((error) => `ping attempt failed: ${String(error)}`),
+					PING_ATTEMPT_TIMEOUT_MS,
+					'ping attempt did not settle',
+				);
+
+				return lastAttempt === 'pong';
+			},
+			{ timeout, interval: 250 },
+		);
+	} catch (error) {
+		const visibility = await withTimeout(
+			extensionPage.evaluate(() => document.visibilityState).catch(() => 'unknown'),
+			2_000,
+			'unknown',
+		);
+
+		if (error instanceof Error) {
+			error.message =
+				`${error.message}\n` +
+				`Content script at "${pageUrl}" did not answer the readiness ping.\n` +
+				`Extension page visibility: ${visibility}\n` +
+				`Last ping attempt: ${lastAttempt}`;
+		}
+		throw error;
+	}
 };
 
 /**

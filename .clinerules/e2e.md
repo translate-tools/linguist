@@ -129,6 +129,14 @@ paths:
     predicates and truthy values), `waitForTarget` for new targets, and
     `Locator` (`waitHandle`, `click`, `fill`) for auto-waiting on
     presence/visibility/stable box/enabled state.
+- `waitForFunction` defaults to `polling: 'raf'`: it evaluates the predicate once
+  and then retries only on animation frames (Puppeteer `RAFPoller`), and
+  animation frames are paused in background tabs. A predicate on a page that may
+  be in the background therefore gets a single attempt and can only time out —
+  extension pages (options, history, dictionary) usually sit behind the fixture
+  page. Poll such state with `vi.waitUntil` + `page.evaluate` from Node, as
+  `waitForContentScriptReady` and `waitForStoredAppConfig` do, or pass a numeric
+  `polling`.
 - Pick the waiter whose error semantics match the condition: fail-fast waits for
   "any unexpected error must abort", retry-on-throw waits for transient
   browser/IPC errors, assertion polling for expected-value transitions.

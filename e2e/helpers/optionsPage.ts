@@ -39,9 +39,19 @@ export const openOptionsPage = async (
 	await optionsPage.goto(resolveOptionsPageUrl(extension), {
 		waitUntil: 'domcontentloaded',
 	});
-	await optionsPage.waitForFunction(
-		() => document.querySelectorAll('.OptionsPage-OptionTitle').length > 0,
-		{ timeout: 30_000 },
+	// Polled from Node: `page.waitForFunction` polls with `requestAnimationFrame`
+	// by default, which is paused while the tab is in the background
+	await vi.waitUntil(
+		async () => {
+			try {
+				return await optionsPage.evaluate(
+					() => document.querySelectorAll('.OptionsPage-OptionTitle').length > 0,
+				);
+			} catch {
+				return false;
+			}
+		},
+		{ timeout: 30_000, interval: 250 },
 	);
 };
 
@@ -259,42 +269,51 @@ export const saveOptions = async (optionsPage: Page) => {
 /**
  * Waits until the stored app config (chrome.storage.local `appConfig`) has the
  * expected value at a dotted `configPath`, e.g. `selectTranslator.mode`.
+ *
+ * Polled from Node for the same reason as the content script readiness ping:
+ * `page.waitForFunction` polls with `requestAnimationFrame`, which is paused in
+ * background tabs.
  */
-export const waitForStoredAppConfig = (
+export const waitForStoredAppConfig = async (
 	optionsPage: Page,
 	configPath: string,
 	expected: unknown,
-) =>
-	optionsPage.waitForFunction(
-		async (params: { path: string; expected: unknown }) => {
+) => {
+	await vi.waitUntil(
+		async () => {
 			try {
-				const extensionGlobal = globalThis as unknown as {
-					chrome?: {
-						storage?: {
-							local?: {
-								get(key: string): Promise<Record<string, unknown>>;
+				return await optionsPage.evaluate(
+					async (params: { path: string; expected: unknown }) => {
+						const extensionGlobal = globalThis as unknown as {
+							chrome?: {
+								storage?: {
+									local?: {
+										get(key: string): Promise<Record<string, unknown>>;
+									};
+								};
 							};
 						};
-					};
-				};
 
-				const stored =
-					await extensionGlobal.chrome?.storage?.local?.get('appConfig');
-				let current = stored?.['appConfig'] as unknown;
+						const stored =
+							await extensionGlobal.chrome?.storage?.local?.get('appConfig');
+						let current = stored?.['appConfig'] as unknown;
 
-				for (const segment of params.path.split('.')) {
-					if (current === null || typeof current !== 'object') return false;
-					current = (current as Record<string, unknown>)[segment];
-				}
+						for (const segment of params.path.split('.')) {
+							if (current === null || typeof current !== 'object') return false;
+							current = (current as Record<string, unknown>)[segment];
+						}
 
-				return JSON.stringify(current) === JSON.stringify(params.expected);
+						return JSON.stringify(current) === JSON.stringify(params.expected);
+					},
+					{ path: configPath, expected },
+				);
 			} catch {
 				return false;
 			}
 		},
-		{ timeout: 15_000 },
-		{ path: configPath, expected },
+		{ timeout: 15_000, interval: 250 },
 	);
+};
 
 /**
  * Selects a translator module in the real extension settings UI and saves the

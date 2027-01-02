@@ -1,7 +1,7 @@
 // cspell:ignore puppeteer Puppeteer chromium Chromium e2e E2E vitest
 
 import type { Page } from 'puppeteer';
-import { describe, expect, onTestFinished, test } from 'vitest';
+import { describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { writeFailureArtifacts } from '../../helpers/artifacts';
 import {
@@ -109,16 +109,24 @@ describe('History page', () => {
 				{ waitUntil: 'domcontentloaded' },
 			);
 
-			await openedHistoryPage.waitForFunction(
-				(params: { originalText: string; translatedText: string }) => {
-					const text = document.body.innerText;
-					return (
-						text.includes(params.originalText) &&
-						text.includes(params.translatedText)
-					);
+			await vi.waitUntil(
+				async () => {
+					try {
+						return await openedHistoryPage.evaluate(
+							(params: { originalText: string; translatedText: string }) => {
+								const text = document.body.innerText;
+								return (
+									text.includes(params.originalText) &&
+									text.includes(params.translatedText)
+								);
+							},
+							{ originalText: INPUT_TEXT, translatedText: translated },
+						);
+					} catch {
+						return false;
+					}
 				},
-				{ timeout: 15_000 },
-				{ originalText: INPUT_TEXT, translatedText: translated },
+				{ timeout: 15_000, interval: 250 },
 			);
 
 			const historyText = await openedHistoryPage.evaluate(

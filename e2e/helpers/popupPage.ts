@@ -145,9 +145,19 @@ export type PopupTabInfo = {
 };
 
 export const waitForPopupTabs = async (popup: Page) => {
-	await popup.waitForFunction(
-		() => document.querySelectorAll('.TabsMenu-Tab').length > 0,
-		{ timeout: 15_000 },
+	// Polled from Node: `page.waitForFunction` polls with `requestAnimationFrame`
+	// by default, which is paused in background tabs
+	await vi.waitUntil(
+		async () => {
+			try {
+				return await popup.evaluate(
+					() => document.querySelectorAll('.TabsMenu-Tab').length > 0,
+				);
+			} catch {
+				return false;
+			}
+		},
+		{ timeout: 15_000, interval: 250 },
 	);
 };
 

@@ -125,16 +125,24 @@ describe('Dictionary page', () => {
 				{ waitUntil: 'domcontentloaded' },
 			);
 
-			await openedDictionaryPage.waitForFunction(
-				(params: { originalText: string; translatedText: string }) => {
-					const text = document.body.innerText;
-					return (
-						text.includes(params.originalText) &&
-						text.includes(params.translatedText)
-					);
+			await vi.waitUntil(
+				async () => {
+					try {
+						return await openedDictionaryPage.evaluate(
+							(params: { originalText: string; translatedText: string }) => {
+								const text = document.body.innerText;
+								return (
+									text.includes(params.originalText) &&
+									text.includes(params.translatedText)
+								);
+							},
+							{ originalText: INPUT_TEXT, translatedText: translated },
+						);
+					} catch {
+						return false;
+					}
 				},
-				{ timeout: 15_000 },
-				{ originalText: INPUT_TEXT, translatedText: translated },
+				{ timeout: 15_000, interval: 250 },
 			);
 
 			const dictionaryText = await openedDictionaryPage.evaluate(

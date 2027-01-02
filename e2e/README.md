@@ -105,6 +105,11 @@ e2e/
   tests/select-translator` inside `e2e/`).
 - Fixtures are plain files in `fixtures/`; `startFixtureServer()` serves the whole
   directory over HTTP (address files explicitly, e.g. `${server.url}page.html`).
+- Wait for extension page state from Node (`vi.waitUntil` + `page.evaluate`) rather
+  than with `page.waitForFunction`: the latter polls with `requestAnimationFrame`,
+  which is paused in background tabs, so a predicate on a backgrounded extension
+  page (options, history, dictionary, the options tab that pings the content
+  script) is evaluated once and then only times out.
 
 ## What is tested
 
