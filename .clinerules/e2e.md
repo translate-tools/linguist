@@ -42,6 +42,10 @@ paths:
   console errors). Do not assert minified file names, line/column numbers or
   exact browser-internal stack frames; match stable, meaningful message
   substrings instead.
+- Prefer strong deterministic outcome checks over guessing translated words:
+  e.g. translate into a language with a distinct script (Russian → Cyrillic)
+  to assert the chosen direction; use stopword heuristics only as a loose
+  fallback.
 - Decide deliberately whether a regression test asserts the fixed behavior
   (fails before the fix, passes after) or documents the broken behavior as a
   reproduction. State that intent in the test name/comment and flip it when the
@@ -68,6 +72,9 @@ paths:
 - Keep the page under test focused/active before triggering the action. Do not
   open/focus other tabs while the popup is open; action popups close on focus
   loss. Treat popup DOM as a regular page for DOM interaction/log collection.
+- Closing the action popup target is asynchronous: wait for the popup target
+  to disappear before triggering the action again, or the new popup lookup can
+  resolve to the still-closing target.
 - Capture logs per context, with source labels. Background/service-worker
   exceptions are not shown in the popup or page console: attach to the
   service-worker target's worker (`console`/`exception`) and to page events.
@@ -137,6 +144,14 @@ paths:
 - When waiting on collected logs/events, poll a labelled in-memory collection
   and return/throw from the predicate; enrich timeout errors in the test's
   catch block with full diagnostics.
+- Negative UI assertions (a disabled feature must not show its UI) are a
+  bounded observation window after the action; comment it as a deliberate
+  window so it is not mistaken for a synchronization sleep.
+- After changing settings/preferences through the UI, wait for the state to be
+  persisted before reloading/reopening: `chrome.storage.local` `appConfig`,
+  extension IndexedDB (e.g. `autoTranslation`/`sitePreferences`), or re-read the
+  control's displayed value — UI state updates before the async backend write
+  completes.
 
 ## UI interaction techniques
 
@@ -160,6 +175,18 @@ paths:
   - Real pointer interaction is preferred. Programmatic `el.click()` is only a
     fallback for handlers known to accept it; controls built on press hooks may
     ignore synthetic/virtual clicks.
+  - react-elegant-ui `Select` keeps menus of closed selects mounted: scope
+    option lookup to the open list (`.Select-List_visible [role="option"]`).
+    Several selects on one page may share identical option lists (`from`/`to`
+    languages), so an unscoped lookup can change the wrong select.
+  - Select triggers toggle via pressable pointer events (`onPress`);
+    synthetic DOM clicks are ignored and a press may be intercepted (clipped
+    popup). Verify `aria-expanded="true"` after pressing and fall back to the
+    keyboard path (`focus()` + `ArrowDown` opens on keyup); keep this in the
+    shared select driver.
+  - react-elegant-ui `Checkbox` renders its label as a sibling linked by
+    `aria-labelledby`/`for` (not an ancestor), and `Spoiler` is native
+    `<details>`/`<summary>`. Use the shared helpers for these widgets.
 - Hidden tab panes/views are often still rendered. Scope queries to the active
   pane/container (e.g. by a container class); global selectors like
   "all language selects" or "all buttons with text" will collect duplicates

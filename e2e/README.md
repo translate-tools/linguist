@@ -37,24 +37,42 @@ Requires Chrome for Testing 149+ (Puppeteer 26.2+ bundles Chrome 160).
 ```
 e2e/
 ├── tests/
+│   ├── dictionary/
+│   │   └── dictionaryPage.e2e.ts
+│   ├── history/
+│   │   └── historyPage.e2e.ts
+│   ├── options/                  # settings page options flows
+│   │   ├── switchTranslatorModule.e2e.ts
+│   │   └── targetLanguage.e2e.ts
 │   ├── page-translator/          # extension popup + page translation flows
+│   │   ├── autoTranslateSite.e2e.ts
 │   │   ├── bergamotError.e2e.ts
+│   │   ├── excludeSelectors.e2e.ts
+│   │   ├── languageDirection.e2e.ts
 │   │   └── translatePageAndRevert.e2e.ts
-│   ├── popup/                    # popup behaviour on pages without content script
-│   │   └── popupWithoutContentScript.e2e.ts
+│   ├── popup/                    # extension action popup behaviour
+│   │   ├── popupWithoutContentScript.e2e.ts
+│   │   └── rememberLastTab.e2e.ts
 │   ├── select-translator/        # in-page text selection flows
+│   │   ├── disabledWhilePageTranslated.e2e.ts
+│   │   ├── quickTranslate.e2e.ts
+│   │   ├── selectTranslatorDisabled.e2e.ts
 │   │   └── textSelectionPopup.e2e.ts
 │   └── text-translator/          # popup text translation flows
+│       ├── languageSuggestion.e2e.ts
+│       ├── rememberText.e2e.ts
+│       ├── swapLanguages.e2e.ts
 │       └── translateTypedText.e2e.ts
 ├── helpers/                      # reusable drivers; no test assertions here
 │   ├── browser.ts                # launch browser, extension build checks, pause/close
 │   ├── session.ts                # install extension + log collector wiring
 │   ├── logs.ts                   # page/worker console + exception collection (Puppeteer events)
-│   ├── optionsPage.ts            # options page UI driver (select translator, save)
+│   ├── optionsPage.ts            # options page UI driver (selects, checkboxes, save)
 │   ├── popupPage.ts              # extension action popup driver
 │   ├── fixturePage.ts            # fixture pages, content-script readiness, selection
 │   ├── shadowDom.ts              # CDP DOM access to closed shadow roots
 │   ├── click.ts                  # app-specific select-menu click fallback
+│   ├── select.ts                 # Select dropdown driver (options page, language panel)
 │   ├── staticServer.ts           # sirv-based HTTP server for fixtures/
 │   ├── video.ts                  # opt-in mp4 recording (CDP screencast + ffmpeg) + key-frame dwell
 │   ├── withTimeout.ts            # promise timeout helper for diagnostic calls
@@ -157,6 +175,29 @@ Requires network access to the default online translator.
 Opens the extension popup on `chrome://version`, where the content script cannot
 run: only the "Text translation" tab must be present (no "Page translation"
 tab), and text typed in the popup must still be translated (requires network).
+
+### More scenarios
+
+All of these require network access to the default online translator:
+
+- `tests/text-translator/`: `rememberText` (text and translation restored after
+  reopening the popup), `swapLanguages` (swap direction, previous result is
+  translated back), `languageSuggestion` (detected language suggestion applied
+  to the source language).
+- `tests/page-translator/`: `languageDirection` (target language picked in the
+  popup, German → Russian), `autoTranslateSite` ("Always translate" site
+  preference translates the page on reload), `excludeSelectors` (elements
+  matching excluded selectors stay untranslated).
+- `tests/select-translator/`: `quickTranslate` (translation appears on
+  selection without pressing a button), `selectTranslatorDisabled` (feature
+  disabled in settings shows no translate UI), `disabledWhilePageTranslated`
+  (disabled while the page is translated, works again after revert).
+- `tests/options/`: `targetLanguage` ("Your language" setting changes the
+  translation target), `switchTranslatorModule` (Google module selected in
+  settings is used for translation).
+- `tests/history/historyPage.e2e.ts` and
+  `tests/dictionary/dictionaryPage.e2e.ts` (translation appears on the
+  corresponding extension page).
 
 ## Prerequisites
 

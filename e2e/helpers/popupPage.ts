@@ -4,6 +4,7 @@ import type { Browser, Extension, Page, Target } from 'puppeteer';
 import { vi } from 'vitest';
 
 import { clickElement } from './click';
+import { selectOption } from './select';
 
 /**
  * Opens the real extension action popup for the given page (as if the user
@@ -69,19 +70,29 @@ export const waitForPopupReady = async (popup: Page) => {
 };
 
 /**
- * Reads the selected source and target language of the Page Translator tab.
- * Scoped to `.PageTranslator` because the popup renders hidden tabs too.
+ * Reads the selected source and target language labels of a language panel.
+ * Scoped by `rootSelector` (`.PageTranslator` or `.TextTranslator`) because the
+ * popup renders hidden tabs too.
  */
-export const readPageTranslatorLanguageLabels = async (
+export const readLanguagePanelLabels = (
 	popup: Page,
+	rootSelector: string,
 ): Promise<string[]> =>
-	popup.evaluate(() =>
-		Array.from(
-			document.querySelectorAll(
-				'.PageTranslator .LanguagePanel-Select button[role="listbox"]',
-			),
-		).map((element) => element.getAttribute('aria-label') ?? ''),
+	popup.evaluate(
+		(root: string) =>
+			Array.from(
+				document.querySelectorAll(
+					`${root} .LanguagePanel-Select button[role="listbox"]`,
+				),
+			).map((element) => element.getAttribute('aria-label') ?? ''),
+		rootSelector,
 	);
+
+export const readPageTranslatorLanguageLabels = (popup: Page) =>
+	readLanguagePanelLabels(popup, '.PageTranslator');
+
+export const readTextTranslatorLanguageLabels = (popup: Page) =>
+	readLanguagePanelLabels(popup, '.TextTranslator');
 
 export const readPageTranslatorCounters = async (
 	popup: Page,
@@ -202,3 +213,179 @@ export const waitForTextTranslationResult = (popup: Page, inputText: string) =>
 		},
 		{ timeout: 30_000, interval: 250 },
 	);
+
+export const selectLanguageInPanel = async (
+	popup: Page,
+	rootSelector: string,
+	role: 'from' | 'to',
+	label: string,
+) => {
+	const index = role === 'from' ? 0 : 1;
+	const selector = `${rootSelector} .LanguagePanel-Select button[role="listbox"]`;
+
+	await selectOption(popup, {
+		description: `${rootSelector} language (${role})`,
+		label,
+		findTrigger: () =>
+			popup.evaluateHandle(
+				(params: { selector: string; index: number }) =>
+					Array.from(document.querySelectorAll(params.selector))[params.index] ??
+					null,
+				{ selector, index },
+			),
+		readValue: () =>
+			popup.evaluate(
+				(params: { selector: string; index: number }) =>
+					Array.from(document.querySelectorAll(params.selector))[
+						params.index
+					]?.getAttribute('aria-label') ?? '',
+				{ selector, index },
+			),
+	});
+};
+
+export const readTextTranslatorInput = (popup: Page) =>
+	popup.evaluate(
+		() =>
+			(
+				document.querySelector(
+					'.TextTranslator textarea',
+				) as HTMLTextAreaElement | null
+			)?.value ?? '',
+	);
+
+export const clickSwapLanguages = async (popup: Page) => {
+	const button = (
+		await popup.evaluateHandle(
+			() =>
+				document.querySelector('.TextTranslator .LanguagePanel-Button') ?? null,
+		)
+	).asElement();
+	if (button === null) {
+		throw new Error('Swap languages button is not found in the text translator');
+	}
+	await clickElement(button, 'swap languages button');
+};
+
+export const closeActionPopup = async (popup: Page) => {
+	const browser = popup.browser();
+	const popupUrl = popup.url();
+	await popup.close();
+	await vi.waitUntil(
+		() => !browser.targets().some((target) => target.url() === popupUrl),
+		{ timeout: 5_000, interval: 100 },
+	);
+};
+
+export const SITE_PREFERENCE_LABELS = {
+	always: 'Always translate',
+	never: 'Never translate',
+} as const;
+
+export const openPageTranslatorPreferences = async (popup: Page) => {
+	const summary = (
+		await popup.evaluateHandle(
+			() => document.querySelector('.PageTranslator details summary') ?? null,
+		)
+	).asElement();
+	if (summary === null) {
+		throw new Error('Page translator preferences spoiler is not found');
+	}
+
+	await clickElement(summary, 'translation preferences spoiler');
+	await popup.waitForFunction(
+		() =>
+			Array.from(document.querySelectorAll('.PageTranslator details')).some(
+				(details) => (details as HTMLDetailsElement).open,
+			),
+		{ timeout: 5_000 },
+	);
+};
+
+export const selectPageTranslatorSitePreference = async (
+	popup: Page,
+	hostname: string,
+	label: string,
+) => {
+	const findTrigger = () =>
+		popup.evaluateHandle((host: string) => {
+			const options = Array.from(
+				document.querySelectorAll('.PageTranslator-Option'),
+			);
+			const option = options.find((element) =>
+				(
+					element.querySelector('.PageTranslator-Header')?.textContent ?? ''
+				).includes(host),
+			);
+			return option?.querySelector('button[role="listbox"]') ?? null;
+		}, hostname);
+
+	const readValue = () =>
+		popup.evaluate((host: string) => {
+			const options = Array.from(
+				document.querySelectorAll('.PageTranslator-Option'),
+			);
+			const option = options.find((element) =>
+				(
+					element.querySelector('.PageTranslator-Header')?.textContent ?? ''
+				).includes(host),
+			);
+			return (
+				option
+					?.querySelector('button[role="listbox"]')
+					?.getAttribute('aria-label') ?? ''
+			);
+		}, hostname);
+
+	await selectOption(popup, {
+		description: `site preferences for ${hostname}`,
+		label,
+		findTrigger,
+		readValue,
+	});
+};
+
+export const readDictionaryButtonTitle = (popup: Page) =>
+	popup.evaluate(
+		() =>
+			document
+				.querySelector(
+					'.TextTranslator button[title="Add to dictionary"], ' +
+						'.TextTranslator button[title="Delete from dictionary"]',
+				)
+				?.getAttribute('title') ?? '',
+	);
+
+export const clickDictionaryButton = async (popup: Page) => {
+	const button = (
+		await popup.evaluateHandle(
+			() =>
+				document.querySelector(
+					'.TextTranslator button[title="Add to dictionary"]',
+				) ?? null,
+		)
+	).asElement();
+	if (button === null) {
+		throw new Error('Dictionary button is not found in the text translator');
+	}
+	await clickElement(button, 'add to dictionary button');
+};
+
+export const hasLanguageSuggestion = (popup: Page) =>
+	popup.evaluate(
+		() =>
+			document.querySelectorAll('.TextTranslator-LanguageSuggestion').length > 0,
+	);
+
+export const applyLanguageSuggestion = async (popup: Page) => {
+	const link = (
+		await popup.evaluateHandle(
+			() =>
+				document.querySelector('.TextTranslator-LanguageSuggestion a') ?? null,
+		)
+	).asElement();
+	if (link === null) {
+		throw new Error('Language suggestion link is not found');
+	}
+	await clickElement(link, 'language suggestion link');
+};
