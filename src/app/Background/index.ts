@@ -11,6 +11,7 @@ import { createSelector } from '../../lib/effector/createSelector';
 import { TELEMETRY_EVENT_NAME } from '../../lib/telemetry';
 import { telemetry } from '../../lib/telemetry/singleton';
 import { BergamotTranslator } from '../../lib/translators/bergamot/BergamotTranslator';
+import { withTranslationValidation } from '../../lib/translators/withTranslationValidation';
 import {
 	createPromiseWithControls,
 	PromiseWithControls,
@@ -23,15 +24,17 @@ import { TranslatorManager } from './TranslatorManager';
 import { TTSController } from './TTS/TTSController';
 import { TTSManager } from './TTS/TTSManager';
 
-// Use one of the available Google API
+// Use one of the available Google API. Free endpoints may answer with a broken
+// (letter-less) translation when they throttle a burst of requests, so results
+// are validated to let the fallback chain try the next endpoint
 const AggregatedGoogleTranslator = class extends createFallbackTranslator([
 	{
-		translator: new GoogleTranslator(),
+		translator: withTranslationValidation(new GoogleTranslator()),
 		languages: new Set(GoogleTranslator.getSupportedLanguages()),
 		languageDetection: GoogleTranslator.isSupportedAutoFrom(),
 	},
 	{
-		translator: new GoogleTranslatorTokenFree(),
+		translator: withTranslationValidation(new GoogleTranslatorTokenFree()),
 		languages: new Set(GoogleTranslatorTokenFree.getSupportedLanguages()),
 		languageDetection: GoogleTranslatorTokenFree.isSupportedAutoFrom(),
 	},

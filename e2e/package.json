@@ -1,0 +1,21 @@
+{
+	"name": "linguist-e2e",
+	"private": true,
+	"version": "0.0.0",
+	"description": "End-to-end browser tests for Linguist",
+	"type": "module",
+	"scripts": {
+		"test": "vitest run --config vitest.config.ts",
+		"test:watch": "vitest --config vitest.config.ts",
+		"test:docker": "docker compose run --rm --build e2e",
+		"typecheck": "tsc --noEmit -p tsconfig.json"
+	},
+	"devDependencies": {
+		"@types/node": "^24.0.15",
+		"devtools-protocol": "0.0.1756183",
+		"puppeteer": "^26.3.0",
+		"sirv": "^3.0.2",
+		"typescript": "^6.0.3",
+		"vitest": "^3.2.4"
+	}
+}
