@@ -14,6 +14,7 @@ import {
 	readPageText,
 	waitForContentScriptReady,
 	waitForContentScriptRealm,
+	waitForTranslatedPageText,
 } from '../../helpers/fixturePage';
 import { ExtensionLogCollector } from '../../helpers/logs';
 import { resolveOptionsPageUrl } from '../../helpers/optionsPage';
@@ -185,15 +186,11 @@ describe('Page translator', () => {
 			await page.reload({ waitUntil: 'load' });
 			await waitForContentScriptRealm(page, extension);
 
-			const translatedPageText = await vi.waitUntil(
-				async () => {
-					const text = await readPageText(page);
-					if (text.includes(originalSnippet)) return undefined;
-					if (!ENGLISH_TEXT_PATTERN.test(text)) return undefined;
-					return text;
-				},
-				{ timeout: 30_000, interval: 250 },
-			);
+			const translatedPageText = await waitForTranslatedPageText(page, {
+				originalText: originalPageText,
+				isTranslated: (text) =>
+					!text.includes(originalSnippet) && ENGLISH_TEXT_PATTERN.test(text),
+			});
 			expect(translatedPageText).not.toContain(originalSnippet);
 			expect(translatedPageText).toMatch(ENGLISH_TEXT_PATTERN);
 

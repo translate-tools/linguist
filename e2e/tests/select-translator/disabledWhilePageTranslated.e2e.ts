@@ -15,6 +15,7 @@ import {
 	selectTextWithMouse,
 	waitForContentScriptReady,
 	waitForContentScriptRealm,
+	waitForTranslatedPageText,
 } from '../../helpers/fixturePage';
 import { ExtensionLogCollector } from '../../helpers/logs';
 import { resolveOptionsPageUrl } from '../../helpers/optionsPage';
@@ -137,15 +138,11 @@ describe('Select translator', () => {
 			await waitForPopupReady(popup);
 			await clickTranslatePageButton(popup);
 
-			await vi.waitUntil(
-				async () => {
-					const text = await readPageText(page);
-					if (text.includes(originalSnippet)) return undefined;
-					if (!ENGLISH_TEXT_PATTERN.test(text)) return undefined;
-					return text;
-				},
-				{ timeout: 30_000, interval: 250 },
-			);
+			await waitForTranslatedPageText(page, {
+				originalText: originalPageText,
+				isTranslated: (text) =>
+					!text.includes(originalSnippet) && ENGLISH_TEXT_PATTERN.test(text),
+			});
 
 			// Close the popup, keep the translated page and select its text
 			await closeActionPopup(popup);

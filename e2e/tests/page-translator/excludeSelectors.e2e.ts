@@ -1,7 +1,7 @@
 // cspell:ignore puppeteer Puppeteer chromium Chromium e2e E2E vitest
 
 import type { Page } from 'puppeteer';
-import { describe, expect, onTestFinished, test, vi } from 'vitest';
+import { describe, expect, onTestFinished, test } from 'vitest';
 
 import { writeFailureArtifacts } from '../../helpers/artifacts';
 import {
@@ -14,6 +14,7 @@ import {
 	readPageText,
 	waitForContentScriptReady,
 	waitForContentScriptRealm,
+	waitForTranslatedPageText,
 } from '../../helpers/fixturePage';
 import { ExtensionLogCollector } from '../../helpers/logs';
 import {
@@ -131,16 +132,13 @@ describe('Page translator', () => {
 
 			await clickTranslatePageButton(popup);
 
-			const translatedPageText = await vi.waitUntil(
-				async () => {
-					const text = await readPageText(page);
-					if (text.includes(TRANSLATED_PARAGRAPH_SNIPPET)) return undefined;
-					if (!ENGLISH_TEXT_PATTERN.test(text)) return undefined;
-					if (!text.includes(EXCLUDED_HEADING)) return undefined;
-					return text;
-				},
-				{ timeout: 30_000, interval: 250 },
-			);
+			const translatedPageText = await waitForTranslatedPageText(page, {
+				originalText: originalPageText,
+				isTranslated: (text) =>
+					!text.includes(TRANSLATED_PARAGRAPH_SNIPPET) &&
+					ENGLISH_TEXT_PATTERN.test(text) &&
+					text.includes(EXCLUDED_HEADING),
+			});
 			expect(translatedPageText).toContain(EXCLUDED_HEADING);
 			expect(translatedPageText).not.toContain(TRANSLATED_PARAGRAPH_SNIPPET);
 			expect(translatedPageText).toMatch(ENGLISH_TEXT_PATTERN);

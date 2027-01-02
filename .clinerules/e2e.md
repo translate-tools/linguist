@@ -155,6 +155,12 @@ paths:
 - Negative UI assertions (a disabled feature must not show its UI) are a
   bounded observation window after the action; comment it as a deliberate
   window so it is not mistaken for a synchronization sleep.
+- Free translation providers answer with a degraded result (empty or
+  punctuation-only text) when they throttle a burst of runs. Treat that as
+  infrastructure, not a product regression: validate translation results in
+  waits (`isDegenerateTranslation`/`isCollapsedTranslation` in
+  `helpers/translation.ts`) and fail fast with a clear message instead of
+  waiting for a pattern that can never appear.
 - After changing settings/preferences through the UI, wait for the state to be
   persisted before reloading/reopening: `chrome.storage.local` `appConfig`,
   extension IndexedDB (e.g. `autoTranslation`/`sitePreferences`), or re-read the

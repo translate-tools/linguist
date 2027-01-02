@@ -3,6 +3,10 @@
 import type { Extension, Page } from 'puppeteer';
 import { vi } from 'vitest';
 
+import {
+	degenerateTranslationError,
+	isCollapsedTranslation,
+} from './translation';
 import { withTimeout } from './withTimeout';
 
 // One ping attempt that never settles must not eat the whole readiness timeout
@@ -114,6 +118,34 @@ export const waitForContentScriptReady = async (
 		throw error;
 	}
 };
+
+/**
+ * Waits until the translated page text satisfies `isTranslated`.
+ *
+ * Fails fast when the translation collapsed the page text: the online provider
+ * answered with a degenerate translation and the extension renders it as-is, so
+ * waiting for translated text could only time out.
+ */
+export const waitForTranslatedPageText = (
+	page: Page,
+	options: {
+		originalText: string;
+		isTranslated: (translatedText: string) => boolean;
+		timeout?: number;
+	},
+): Promise<string> =>
+	// The wait resolves only with a text that satisfied `isTranslated`
+	vi.waitUntil(
+		async () => {
+			const text = await readPageText(page);
+			if (isCollapsedTranslation(options.originalText, text)) {
+				throw degenerateTranslationError(options.originalText, text);
+			}
+
+			return options.isTranslated(text) ? text : undefined;
+		},
+		{ timeout: options.timeout ?? 30_000, interval: 250 },
+	) as Promise<string>;
 
 /**
  * Drags the mouse across the element text to select it as a user would.

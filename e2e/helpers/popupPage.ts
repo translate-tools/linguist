@@ -5,6 +5,10 @@ import { vi } from 'vitest';
 
 import { clickElement } from './click';
 import { selectOption } from './select';
+import {
+	degenerateTranslationError,
+	isDegenerateTranslation,
+} from './translation';
 
 /**
  * Opens the real extension action popup for the given page (as if the user
@@ -206,23 +210,44 @@ export const readTextTranslatorResult = async (popup: Page) =>
 
 /**
  * Waits until the popup text translator shows a translation for `inputText`.
- * Fails fast when the translator reports an error in the result area.
+ * Fails fast when the translator reports an error in the result area or returns
+ * a degenerate result (no letters for a text with letters), which is how a
+ * throttled online provider answers.
  */
-export const waitForTextTranslationResult = (popup: Page, inputText: string) =>
-	vi.waitUntil(
-		async () => {
-			const result = await readTextTranslatorResult(popup);
-			if (TRANSLATION_ERROR_TEXT_PATTERN.test(result)) {
-				throw new Error(`Translation failed: ${result}`);
-			}
-			if (result === '' || result === '...' || result === inputText) {
-				return undefined;
-			}
-			if (result === TEXT_TRANSLATOR_RESULT_PLACEHOLDER) return undefined;
-			return result;
-		},
-		{ timeout: 30_000, interval: 250 },
-	);
+export const waitForTextTranslationResult = async (
+	popup: Page,
+	inputText: string,
+) => {
+	let lastResult = 'the result area was never read';
+
+	try {
+		return await vi.waitUntil(
+			async () => {
+				const result = await readTextTranslatorResult(popup);
+				lastResult = result;
+
+				if (TRANSLATION_ERROR_TEXT_PATTERN.test(result)) {
+					throw new Error(`Translation failed: ${result}`);
+				}
+				if (result === '' || result === '...' || result === inputText) {
+					return undefined;
+				}
+				if (result === TEXT_TRANSLATOR_RESULT_PLACEHOLDER) return undefined;
+				if (isDegenerateTranslation(inputText, result)) {
+					throw degenerateTranslationError(inputText, result);
+				}
+
+				return result;
+			},
+			{ timeout: 30_000, interval: 250 },
+		);
+	} catch (error) {
+		if (error instanceof Error) {
+			error.message = `${error.message}\nLast result area text: "${lastResult}"`;
+		}
+		throw error;
+	}
+};
 
 export const selectLanguageInPanel = async (
 	popup: Page,

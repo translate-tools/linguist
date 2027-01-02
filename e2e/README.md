@@ -235,6 +235,17 @@ about as long as the slowest file. Tune it with `E2E_WORKERS` (for example
 with more cores and a fast connection). All tests hit the real translation
 services, so raising it too far trades wall-clock time for rate-limit failures.
 
+Some failures are not product failures. The suite translates through the free
+Google endpoints, which throttle bursts of parallel requests and may answer with
+an empty or punctuation-only translation; the extension renders that as-is, so a
+translated node shows just `.`. Those waits fail fast with a message naming the
+degraded response (see `isDegenerateTranslation`/`isCollapsedTranslation` in
+`helpers/translation.ts`) instead of timing out on a pattern that never appears.
+Re-run the affected test, or lower `E2E_WORKERS` if it keeps happening. The
+extension itself reports such a translation as a translator error so the
+fallback chain (`Google` → token-free Google → Bergamot) and the scheduler
+retries take over instead of showing the broken text.
+
 ## Run in Docker
 
 ```bash
