@@ -130,4 +130,6 @@ jobs:
         with:
           name: e2e-artifacts
           path: e2e/.artifacts
+          # upload-artifact v4 skips hidden files by default; `.artifacts` is hidden
+          include-hidden-files: true
           if-no-files-found: ignore
